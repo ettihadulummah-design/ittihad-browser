@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="UTF-8">
+<title>পেজ খোলা যায়নি</title>
+<style>
+  :root { --accent:#0b7a4b; --bg:#fff; --text:#1f1f1f; --muted:#5f6368; color-scheme: light dark; }
+  @media (prefers-color-scheme: dark) { :root { --accent:#4cc38a; --bg:#202124; --text:#e8eaed; --muted:#9aa0a6; } }
+  body { margin:0; background:var(--bg); color:var(--text); font-family:"Segoe UI","Noto Sans Bengali",system-ui,sans-serif; }
+  main { max-width:600px; margin:16vh auto 0; padding:0 24px; }
+  .ic { font-size:48px; }
+  h1 { font-size:24px; font-weight:600; margin:16px 0 8px; }
+  p { color:var(--muted); line-height:1.7; }
+  code { font-size:12px; color:var(--muted); }
+  .btns { margin-top:24px; display:flex; gap:10px; flex-wrap:wrap; }
+  a.btn { background:var(--accent); color:#fff; text-decoration:none; padding:9px 20px; border-radius:18px; font-weight:600; }
+  a.btn.ghost { background:transparent; color:var(--accent); border:1px solid var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <div class="ic" id="ic">⚠️</div>
+  <h1 id="title">এই পেজটি খোলা যাচ্ছে না</h1>
+  <p id="msg"></p>
+  <code id="code"></code>
+  <div class="btns">
+    <a class="btn" id="retry" href="#">আবার চেষ্টা করুন</a>
+    <a class="btn ghost" id="http" href="#" hidden>HTTP দিয়ে চালিয়ে যান (অনিরাপদ)</a>
+  </div>
+</main>
+<script>
+  const q = new URLSearchParams(location.search);
+  const url = q.get('url') || '';
+  const code = Number(q.get('code'));
+  let host = url; try { host = new URL(url).host; } catch (_) {}
+  const msgs = {
+    '-105': 'সার্ভারের ঠিকানা খুঁজে পাওয়া যায়নি। বানান ঠিক আছে কিনা দেখুন।',
+    '-106': 'ইন্টারনেট সংযোগ নেই। আপনার নেটওয়ার্ক পরীক্ষা করুন।',
+    '-109': 'সার্ভারে পৌঁছানো যাচ্ছে না।',
+    '-118': 'সংযোগের সময় শেষ হয়ে গেছে।',
+    '-102': 'সার্ভার সংযোগ প্রত্যাখ্যান করেছে।',
+    '-130': 'প্রক্সি/VPN সার্ভারে সংযোগ করা যাচ্ছে না। VPN সার্ভার চালু আছে কিনা দেখুন অথবা VPN বন্ধ করুন।',
+    '-20': 'অ্যাড ব্লকার এই পেজটি ব্লক করেছে (বিজ্ঞাপন বা ট্র্যাকার হিসেবে চিহ্নিত)।'
+  };
+  let m = msgs[String(code)] || 'পেজটি লোড করা যায়নি।';
+  if (code <= -200 && code > -300) {
+    document.getElementById('ic').textContent = '🔒';
+    document.getElementById('title').textContent = 'নিরাপত্তা সতর্কতা';
+    m = 'এই সাইটের সিকিউরিটি সার্টিফিকেট বৈধ নয়। আপনার তথ্য চুরি হতে পারে, তাই Ittihad Browser সাইটটি খোলেনি।';
+  }
+  if (q.get('https') === '1' || (url.startsWith('https://') && [-100, -101, -102, -107, -113, -118].includes(code))) {
+    m += ' সম্ভবত এই সাইটটি নিরাপদ (HTTPS) সংযোগ সাপোর্ট করে না।';
+    const h = document.getElementById('http');
+    h.hidden = false;
+    h.href = 'ittihad://go-http/?url=' + encodeURIComponent('http://' + url.replace(/^https:\/\//, ''));
+  }
+  document.getElementById('msg').textContent = host + ' — ' + m;
+  document.getElementById('code').textContent = (q.get('desc') || '') + ' (' + code + ')';
+  document.title = host;
+  document.getElementById('retry').href = url;
+</script>
+</body>
+</html>

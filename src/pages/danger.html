@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="UTF-8">
+<title>বিপজ্জনক সাইট</title>
+<style>
+  body { margin:0; min-height:100vh; background:#b3261e; color:#fff; font-family:"Segoe UI","Noto Sans Bengali",system-ui,sans-serif; }
+  main { max-width:640px; margin:0 auto; padding:14vh 24px 40px; }
+  .ic { font-size:56px; }
+  h1 { font-size:26px; margin:16px 0 10px; }
+  p { line-height:1.75; opacity:.95; }
+  .host { font-weight:700; word-break:break-all; }
+  .btns { margin-top:28px; display:flex; gap:12px; flex-wrap:wrap; align-items:center; }
+  .safe { background:#fff; color:#b3261e; border:0; padding:10px 22px; border-radius:20px; font:inherit; font-weight:700; cursor:pointer; }
+  details { margin-top:30px; opacity:.85; font-size:13px; }
+  details a { color:#fff; }
+</style>
+</head>
+<body>
+<main>
+  <div class="ic">⛔</div>
+  <h1>সতর্কতা: এই সাইটটি বিপজ্জনক</h1>
+  <p><span class="host" id="host"></span> সাইটটি ম্যালওয়্যার (ভাইরাস) ছড়ানো বা ফিশিং (পাসওয়ার্ড/ব্যাংক তথ্য চুরি) সাইট হিসেবে চিহ্নিত। এখানে গেলে আপনার কম্পিউটার আক্রান্ত হতে পারে বা তথ্য চুরি হতে পারে।</p>
+  <div class="btns">
+    <button class="safe" id="back">নিরাপদে ফিরে যান</button>
+  </div>
+  <details>
+    <summary>বিস্তারিত</summary>
+    <p>তথ্যসূত্র: URLhaus (abuse.ch) ও PhishTank/OpenPhish ভিত্তিক malware-filter তালিকা। আপনি যদি নিশ্চিত হন যে সাইটটি নিরাপদ, তবে <a id="go" href="#">ঝুঁকি জেনেও সাইটে যান</a>।</p>
+  </details>
+</main>
+<script>
+  const url = new URLSearchParams(location.search).get('url') || '';
+  let host = url; try { host = new URL(url).hostname; } catch (_) {}
+  document.getElementById('host').textContent = host;
+  document.title = '⛔ ' + host;
+  document.getElementById('go').href = 'ittihad://go-unsafe/?url=' + encodeURIComponent(url);
+  document.getElementById('back').onclick = () => { if (history.length > 1) history.back(); else location.href = 'ittihad://newtab/'; };
+</script>
+</body>
+</html>
