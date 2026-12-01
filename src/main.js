@@ -465,14 +465,17 @@ class Win {
 
   get active() { return this.tabs.get(this.activeId); }
 
-  createView(tab) {
-    const view = new WebContentsView({
-      webPreferences: {
-        session: this.ses, sandbox: true, contextIsolation: true, nodeIntegration: false,
-        webSecurity: true, allowRunningInsecureContent: false, spellcheck: false,
-        backgroundThrottling: true, safeDialogs: true, navigateOnDragDrop: true
-      }
-    });
+  createView(tab, popupOptions = null) {
+    const prefs = {
+      session: this.ses, sandbox: true, contextIsolation: true, nodeIntegration: false,
+      webSecurity: true, allowRunningInsecureContent: false, spellcheck: false,
+      backgroundThrottling: true, safeDialogs: true, navigateOnDragDrop: true,
+      plugins: true                       // বিল্ট-ইন PDF ভিউয়ার
+    };
+    // পপআপ/নতুন ট্যাব: সাইটের তৈরি করা webContents ব্যবহার — blob: PDF, OAuth লগইন ইত্যাদি কাজ করে
+    const view = popupOptions
+      ? new WebContentsView({ webContents: popupOptions.webContents, webPreferences: { ...popupOptions.webPreferences, ...prefs } })
+      : new WebContentsView({ webPreferences: prefs });
     view.setBackgroundColor('#ffffffff');
     tab.view = view;
     tab.sleeping = false;
@@ -481,8 +484,13 @@ class Win {
     if (tab.zoom) wc.setZoomLevel(tab.zoom);
 
     wc.setWindowOpenHandler(({ url, disposition }) => {
-      if (/^https?:|^ittihad:/.test(url)) this.newTab(url, disposition !== 'background-tab', tab.id);
-      return { action: 'deny' };
+      if (/^(mailto|tel|sms|whatsapp|tg|zoommtg|msteams):/i.test(url)) { shell.openExternal(url); return { action: 'deny' }; }
+      if (!/^(https?|ittihad|blob|data|about):/i.test(url)) return { action: 'deny' };
+      if (isThreat(url)) { this.newTab(url, true, tab.id); return { action: 'deny' }; }
+      return {
+        action: 'allow',
+        createWindow: (options) => this.newTab(url, disposition !== 'background-tab', tab.id, options).view.webContents
+      };
     });
     const upd = () => this.sendState();
     wc.on('page-title-updated', (e, title) => { tab.title = title; upd(); });
@@ -555,17 +563,17 @@ class Win {
   }
 
   record(tab) {
-    if (this.incognito || !tab.url || tab.url.startsWith('ittihad:')) return;
+    if (this.incognito || !/^https?:/.test(tab.url || '')) return;
     store.addHistory({ url: tab.url, title: tab.title || tab.url });
   }
 
-  newTab(url = NEWTAB, activate = true, openerId = null) {
-    const tab = { id: tabSeq++, url: toUrl(url), title: 'নতুন ট্যাব', favicon: '', loading: true, blocked: 0, lastActive: Date.now(), view: null };
+  newTab(url = NEWTAB, activate = true, openerId = null, popupOptions = null) {
+    const tab = { id: tabSeq++, url: popupOptions ? url : toUrl(url), title: popupOptions && /^blob:|^data:application\/pdf/i.test(url) ? 'PDF' : 'নতুন ট্যাব', favicon: '', loading: true, blocked: 0, lastActive: Date.now(), view: null };
     this.tabs.set(tab.id, tab);
     const idx = openerId ? this.order.indexOf(openerId) + 1 : this.order.length;
     this.order.splice(idx || this.order.length, 0, tab.id);
-    this.createView(tab);
-    this.load(tab, tab.url);
+    this.createView(tab, popupOptions);
+    if (!popupOptions) this.load(tab, tab.url);   // পপআপ হলে সাইট নিজেই লোড করবে
     if (activate || !this.activeId) this.activate(tab.id); else this.sendState();
     return tab;
   }
@@ -611,7 +619,7 @@ class Win {
     for (const t of this.tabs.values()) {
       if (t.id === this.activeId || !t.view || t.lastActive > limit) continue;
       const wc = t.view.webContents;
-      if (wc.isCurrentlyAudible() || wc.isDevToolsOpened()) continue;
+      if (wc.isCurrentlyAudible() || wc.isDevToolsOpened() || /^(blob|data|about):/.test(wc.getURL())) continue;
       t.url = wc.getURL() || t.url;
       t.zoom = wc.getZoomLevel();
       this.destroyView(t);
