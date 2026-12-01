@@ -82,6 +82,15 @@ function siteOf(host) {
 
 function navHist(wc) { return wc.navigationHistory || wc; }
 
+// ---------- Chrome পরিচয় (User-Agent ও Client Hints) ----------
+const CHROME_MAJOR = String(process.versions.chrome || '140').split('.')[0];
+const CH_BRANDS = `"Google Chrome";v="${CHROME_MAJOR}", "Chromium";v="${CHROME_MAJOR}", "Not.A/Brand";v="99"`;
+function chromeUA() {
+  const os = process.platform === 'win32' ? 'Windows NT 10.0; Win64; x64'
+    : process.platform === 'darwin' ? 'Macintosh; Intel Mac OS X 10_15_7' : 'X11; Linux x86_64';
+  return `Mozilla/5.0 (${os}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${CHROME_MAJOR}.0.0.0 Safari/537.36`;
+}
+
 // ---------- অ্যাড ব্লকার ----------
 async function loadBlocker() {
   if (blocker) return blocker;
@@ -293,10 +302,16 @@ function configureSession(ses, incognito) {
   configuredSessions.add(ses);
 
   if (!cleanUA) {
-    cleanUA = ses.getUserAgent().replace(/\s?Electron\/\S+/, '').replace(/\s?ittihad-browser\/\S+/i, '').replace(/\s?Ittihad Browser\/\S+/i, '');
+    cleanUA = chromeUA();
     app.userAgentFallback = cleanUA;
   }
   ses.setUserAgent(cleanUA);
+  // ওয়েবসাইটের কাছে আসল Chrome হিসেবে পরিচয় (WhatsApp Web ইত্যাদির জন্য)
+  const webPreload = path.join(__dirname, 'web-preload.js');
+  try {
+    if (typeof ses.registerPreloadScript === 'function') ses.registerPreloadScript({ type: 'frame', id: 'ittihad-chrome-compat', filePath: webPreload });
+    else ses.setPreloads([...ses.getPreloads(), webPreload]);
+  } catch (e) { console.error('preload', e.message); }
   ses.setSpellCheckerEnabled(false);
 
   // অভ্যন্তরীণ পেজ: ittihad://newtab, ittihad://assets
@@ -349,6 +364,11 @@ function configureSession(ses, incognito) {
   // প্রাইভেসি হেডার + থার্ড-পার্টি কুকি ব্লক (ট্র্যাকিং প্রতিরোধ)
   ses.webRequest.onBeforeSendHeaders((details, cb) => {
     const h = details.requestHeaders;
+    for (const k of Object.keys(h)) {
+      const lk = k.toLowerCase();
+      if (lk === 'sec-ch-ua' || lk === 'sec-ch-ua-full-version-list') delete h[k];
+    }
+    h['sec-ch-ua'] = CH_BRANDS;
     h['DNT'] = '1';
     h['Sec-GPC'] = '1';
     if (store.get('settings').blockThirdPartyCookies && details.resourceType !== 'mainFrame' && details.referrer) {
