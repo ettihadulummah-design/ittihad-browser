@@ -141,7 +141,7 @@ body.nobm #toolbar { border-bottom: 1px solid var(--line); }
 }
 .panel-head { display: flex; align-items: center; padding: 8px 8px 0 8px; border-bottom: 1px solid var(--line); }
 .panel-tabs { display: flex; flex: 1; overflow-x: auto; gap: 2px; }
-.panel-tabs button { border: 0; background: none; padding: 8px 8px; font-size: 12.5px; color: var(--muted); border-bottom: 2px solid transparent; white-space: nowrap; }
+.panel-tabs button { border: 0; background: none; padding: 8px 5px; font-size: 12px; color: var(--muted); border-bottom: 2px solid transparent; white-space: nowrap; }
 .panel-tabs button.on { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
 #panel-body { flex: 1; overflow-y: auto; padding: 14px; }
 
@@ -193,3 +193,11 @@ label.lbl { display: block; font-size: 12px; color: var(--muted); margin: 8px 0 
 .fav-g svg { width: 15px; height: 15px; }
 button:focus { outline: none; }
 button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* পিন করা ট্যাব */
+.tab.pinned { flex: 0 0 44px; width: 44px; min-width: 44px; padding: 0; justify-content: center; }
+.tab.pinned .title, .tab.pinned .close { display: none; }
+#site-icon { cursor: pointer; border-radius: 50%; }
+#site-icon:hover { background: var(--tab-hover); }
+.bm.dragover { outline: 1px dashed var(--accent); }
+.card h3 + div span svg, .card span > svg { width: 16px; height: 16px; }

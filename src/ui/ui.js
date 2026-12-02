@@ -54,6 +54,7 @@ function h(tag, props = {}, ...kids) {
 const globe = () => h('span', { class: 'fav-g', html: svg('globe') });
 const favImg = (src) => src ? h('img', { src, onerror: (e) => e.target.replaceWith(globe()) }) : globe();
 const bn = (n) => Number(n || 0).toLocaleString('bn-BD');
+const CITY_NAMES = { dhaka: 'ঢাকা', chattogram: 'চট্টগ্রাম', sylhet: 'সিলেট', rajshahi: 'রাজশাহী', khulna: 'খুলনা', barishal: 'বরিশাল', rangpur: 'রংপুর', mymensingh: 'ময়মনসিংহ', cumilla: 'কুমিল্লা', narayanganj: 'নারায়ণগঞ্জ', gazipur: 'গাজীপুর', coxsbazar: 'কক্সবাজার', bogura: 'বগুড়া', jashore: 'যশোর', noakhali: 'নোয়াখালী', feni: 'ফেনী', brahmanbaria: 'ব্রাহ্মণবাড়িয়া', tangail: 'টাঙ্গাইল', dinajpur: 'দিনাজপুর', kishoreganj: 'কিশোরগঞ্জ' };
 
 let S = null;          // সর্বশেষ স্টেট
 let panel = null;      // খোলা প্যানেলের নাম
@@ -78,10 +79,11 @@ function renderTabs() {
     const isActive = t.id === S.activeId;
     const fav = h('span', { class: 'fav' }, t.loading && !t.sleeping ? h('span', { class: 'spinner' }) : (t.url && t.url.startsWith('ittihad://newtab') ? h('img', { src: '../../assets/icon.png' }) : favImg(t.favicon)));
     const tab = h('div', {
-      class: 'tab' + (isActive ? ' active' : '') + (t.sleeping ? ' sleeping' : '') + (narrow ? ' narrow' : ''),
+      class: 'tab' + (isActive ? ' active' : '') + (t.sleeping ? ' sleeping' : '') + (narrow ? ' narrow' : '') + (t.pinned ? ' pinned' : ''),
       role: 'tab', title: t.title + (t.sleeping ? ' (ঘুমন্ত — মেমোরি বাঁচাচ্ছে)' : ''), draggable: 'true',
       onmousedown: (e) => { if (e.button === 0 && !e.target.closest('button')) api.cmd('activate', t.id); },
-      onauxclick: (e) => { if (e.button === 1) api.cmd('close-tab', t.id); },
+      onauxclick: (e) => { if (e.button === 1 && !t.pinned) api.cmd('close-tab', t.id); },
+      oncontextmenu: (e) => { e.preventDefault(); api.cmd('tab-menu', t.id); },
       ondragstart: (e) => { dragId = t.id; e.currentTarget.classList.add('dragging'); },
       ondragend: (e) => { e.currentTarget.classList.remove('dragging'); dragId = null; },
       ondragover: (e) => e.preventDefault(),
@@ -136,7 +138,11 @@ function renderBookmarksBar() {
   for (const b of S.bookmarks.slice(0, 30)) {
     let host = ''; try { host = new URL(b.url).hostname; } catch (_) {}
     bar.append(h('button', {
-      class: 'bm', title: b.title + '\n' + b.url,
+      class: 'bm', title: b.title + '\n' + b.url, draggable: 'true',
+      oncontextmenu: (e) => { e.preventDefault(); api.cmd('bookmark-menu', b.url); },
+      ondragstart: (e) => { e.dataTransfer.setData('text/ittihad-bm', b.url); },
+      ondragover: (e) => e.preventDefault(),
+      ondrop: (e) => { e.preventDefault(); const u = e.dataTransfer.getData('text/ittihad-bm'); if (u && u !== b.url) api.do('bookmark-move', { url: u, to: S.bookmarks.findIndex((x) => x.url === b.url) }); },
       onclick: (e) => api.cmd(e.ctrlKey || e.metaKey ? 'new-tab' : 'go', b.url),
       onauxclick: (e) => { if (e.button === 1) api.cmd('new-tab', b.url); }
     }, favImg(host ? `https://${host}/favicon.ico` : ''), h('span', {}, b.title)));
@@ -167,16 +173,40 @@ $('theme').onclick = () => api.cmd('toggle-theme');
 $('titlebar').addEventListener('dblclick', (e) => { if (e.target.classList.contains('drag-fill')) api.cmd('win-max'); });
 
 const addr = $('address');
+// ঠিকানা বার: পরামর্শ (হিস্টোরি, বুকমার্ক, খোলা ট্যাব, সার্চ) — কিবোর্ড দিয়ে বাছাই
+let suggestOpen = false;
+let typed = '';
+const omniRect = () => { const r = $('omnibox').getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height }; };
 $('omnibox').addEventListener('submit', (e) => {
   e.preventDefault();
   if (!addr.value.trim()) return;
-  api.cmd('go', addr.value);
-  addr.blur();
+  api.cmd('omni-commit', { text: addr.value, alt: false, ctrl: false });
+  suggestOpen = false; addr.blur();
+});
+addr.addEventListener('input', () => {
+  typed = addr.value;
+  suggestOpen = !!addr.value.trim();
+  api.cmd('omni-input', { text: addr.value, rect: omniRect() });
 });
 addr.addEventListener('focus', () => setTimeout(() => addr.select(), 0));
+addr.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== addr) { api.cmd('omni-close'); suggestOpen = false; } }, 180));
 addr.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') { addr.value = S ? S.url : ''; addr.blur(); api.cmd('focus-page'); }
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    if (suggestOpen) { e.preventDefault(); api.cmd('omni-move', e.key === 'ArrowDown' ? 1 : -1); }
+  } else if (e.key === 'Enter' && (e.altKey || e.ctrlKey || e.shiftKey)) {
+    e.preventDefault();
+    if (addr.value.trim()) { api.cmd('omni-commit', { text: addr.value, alt: e.altKey || e.shiftKey, ctrl: e.ctrlKey }); suggestOpen = false; addr.blur(); }
+  } else if (e.key === 'Escape') {
+    if (suggestOpen) { api.cmd('omni-close'); suggestOpen = false; addr.value = typed; return; }
+    addr.value = S ? S.url : ''; addr.blur(); api.cmd('focus-page');
+  }
 });
+api.on('omni-fill', (text) => { addr.value = text; });
+api.on('omni-closed', () => { suggestOpen = false; });
+$('site-icon').addEventListener('click', () => togglePanel('site'));
+$('back').addEventListener('contextmenu', (e) => { e.preventDefault(); api.cmd('history-menu', 'back'); });
+$('forward').addEventListener('contextmenu', (e) => { e.preventDefault(); api.cmd('history-menu', 'forward'); });
+api.on('bookmark-edit', (url) => { editingBm = url; openPanel('bookmarks'); });
 api.on('focus-address', () => { addr.focus(); addr.select(); });
 api.on('cmd-bookmark', () => api.cmd('toggle-bookmark'));
 api.on('fullscreen', (on) => { $('chrome').hidden = on; if (on) $('panel').hidden = true; else if (panel) $('panel').hidden = false; });
@@ -239,7 +269,7 @@ const toggleRow = (title, desc, key, value) => h('div', { class: 'row' },
   h('div', { class: 'grow' }, h('div', {}, title), desc ? h('div', { class: 'muted' }, desc) : null),
   h('input', { type: 'checkbox', class: 'toggle', checked: value, onchange: async (e) => { await api.do('set-setting', { key, value: e.target.checked }); renderPanel(); } }));
 
-let vpnInfo = null; let vpnBusy = false; let editing = null;
+let vpnInfo = null; let vpnBusy = false; let editing = null; let editingBm = null;
 
 const PANELS = {
   async shield() {
@@ -297,7 +327,21 @@ const PANELS = {
     const listBox = h('div');
     const draw = (q) => {
       listBox.textContent = '';
-      all.filter((b) => !q || (b.title + b.url).toLowerCase().includes(q)).forEach((b) => listBox.append(item(b.title, b.url, () => api.do('delete-bookmark', b.url).then(renderPanel))));
+      all.filter((b) => !q || (b.title + b.url).toLowerCase().includes(q)).forEach((b) => {
+        if (editingBm === b.url) {
+          const ti = h('input', { class: 'field', value: b.title });
+          const ui = h('input', { class: 'field', value: b.url, style: 'margin-top:6px' });
+          const save = async () => { await api.do('bookmark-update', { oldUrl: b.url, title: ti.value, url: ui.value }); editingBm = null; renderPanel(); };
+          ti.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); });
+          listBox.append(h('div', { class: 'card', style: 'padding:10px' }, h('label', { class: 'lbl', style: 'margin-top:0' }, 'নাম'), ti, h('label', { class: 'lbl' }, 'ঠিকানা'), ui,
+            h('div', { style: 'display:flex;gap:6px;margin-top:8px' }, h('button', { class: 'btn', onclick: save }, 'সেভ'), h('button', { class: 'btn ghost', onclick: () => { editingBm = null; renderPanel(); } }, 'বাতিল'))));
+          setTimeout(() => { ti.focus(); ti.select(); }, 50);
+          return;
+        }
+        const row = item(b.title, b.url, () => api.do('delete-bookmark', b.url).then(renderPanel));
+        row.insertBefore(h('button', { class: 'icon-btn small x', title: 'এডিট', html: '✎', onclick: (e) => { e.stopPropagation(); editingBm = b.url; renderPanel(); } }), row.lastChild);
+        listBox.append(row);
+      });
       if (!listBox.childNodes.length) listBox.append(h('div', { class: 'muted' }, 'কোনো বুকমার্ক নেই। তারকা (☆) চিহ্নে ক্লিক করে যোগ করুন।'));
     };
     draw('');
@@ -324,6 +368,80 @@ const PANELS = {
       h('input', { class: 'field search-small', placeholder: 'হিস্টোরিতে খুঁজুন', oninput: (e) => draw(e.target.value.toLowerCase()) }),
       h('button', { class: 'btn ghost', style: 'margin-bottom:8px', onclick: async () => { if (confirm('সব হিস্টোরি মুছে ফেলবেন?')) { await api.do('clear-data', { cookies: false }); renderPanel(); } } }, 'সব হিস্টোরি মুছুন'),
       listBox);
+  },
+
+  async site() {
+    const d = await api.do('site-info');
+    if (!d) return h('div', { class: 'muted' }, 'কোনো পেজ খোলা নেই');
+    if (d.internal) return h('div', { class: 'card' }, h('h3', {}, 'Ittihad Browser-এর নিজস্ব পেজ'), h('div', { class: 'muted' }, 'এটি ব্রাউজারের ভেতরের পেজ — সম্পূর্ণ নিরাপদ।'));
+    const names = { media: 'ক্যামেরা/মাইক', geolocation: 'লোকেশন', notifications: 'নোটিফিকেশন', 'clipboard-read': 'ক্লিপবোর্ড', 'display-capture': 'স্ক্রিন শেয়ার' };
+    return h('div', {},
+      h('div', { class: 'card' },
+        h('h3', {}, d.host),
+        h('div', { style: 'display:flex;gap:8px;align-items:center;margin-top:6px;color:' + (d.threat ? 'var(--danger)' : d.secure ? 'var(--accent)' : 'var(--danger)') },
+          h('span', { html: svg(d.secure && !d.threat ? 'lock' : 'warn') }),
+          h('b', {}, d.threat ? 'বিপজ্জনক সাইট!' : d.secure ? 'সংযোগ নিরাপদ (HTTPS)' : 'সংযোগ নিরাপদ নয় (HTTP)')),
+        h('div', { class: 'muted', style: 'margin-top:4px' }, d.secure ? 'এই সাইটে পাঠানো তথ্য (যেমন পাসওয়ার্ড) এনক্রিপ্টেড থাকে।' : 'এই সাইটে পাসওয়ার্ড বা ব্যক্তিগত তথ্য দেবেন না — অন্যরা দেখে ফেলতে পারে।')
+      ),
+      h('div', { class: 'card' },
+        h('div', { class: 'row' }, h('div', { class: 'grow' }, 'ব্লক করা বিজ্ঞাপন ও ট্র্যাকার'), h('b', {}, bn(d.blocked))),
+        h('div', { class: 'row' }, h('div', { class: 'grow' }, 'কুকি'), h('b', {}, bn(d.cookies))),
+        h('div', { class: 'row' }, h('div', { class: 'grow' }, 'সেভ করা পাসওয়ার্ড'), h('b', {}, bn(d.passwords))),
+        h('div', { class: 'row' }, h('div', { class: 'grow' }, 'জুম'), h('b', {}, bn(d.zoom) + '%'), d.zoom !== 100 ? h('button', { class: 'link', onclick: () => { api.cmd('zoom', 'reset'); setTimeout(renderPanel, 200); } }, 'রিসেট') : null)
+      ),
+      h('div', { class: 'card' },
+        h('h3', {}, 'অনুমতি'),
+        d.perms.length ? d.perms.map((x) => h('div', { class: 'row' }, h('div', { class: 'grow' }, names[x.perm] || x.perm), h('span', { style: 'color:' + (x.allowed ? 'var(--accent)' : 'var(--danger)') }, x.allowed ? 'অনুমতি আছে' : 'ব্লক করা')))
+          : h('div', { class: 'muted' }, 'এই সাইট কোনো বিশেষ অনুমতি চায়নি'),
+        d.perms.length ? h('button', { class: 'link', onclick: async () => { await api.do('site-perm-reset', d.origin); renderPanel(); } }, 'অনুমতি রিসেট করুন') : null
+      ),
+      h('button', { class: 'btn danger', onclick: async () => { if (confirm(d.host + '-এর কুকি ও সাইট ডেটা মুছে ফেলবেন? এই সাইট থেকে লগআউট হয়ে যাবেন।')) { await api.do('site-clear', d.origin); renderPanel(); } } }, 'এই সাইটের ডেটা মুছুন')
+    );
+  },
+
+  async passwords() {
+    const s = await api.get('settings');
+    const list = await api.do('passwords-list');
+    const never = await api.do('never-save-list');
+    const formCount = await api.do('form-history-count');
+    const listBox = h('div');
+    const draw = (q) => {
+      listBox.textContent = '';
+      const items = list.filter((p) => !q || (p.origin + p.username).toLowerCase().includes(q));
+      if (!items.length) listBox.append(h('div', { class: 'muted' }, list.length ? 'কিছু পাওয়া যায়নি' : 'এখনো কোনো পাসওয়ার্ড সেভ হয়নি। কোনো সাইটে লগইন করলে সেভ করার প্রস্তাব আসবে।'));
+      for (const p of items) {
+        const host = p.origin.replace(/^https?:\/\//, '');
+        const passEl = h('div', { class: 'u', style: 'font-family:monospace' }, '••••••••');
+        let shown = false;
+        listBox.append(h('div', { class: 'list-item', style: 'cursor:default;align-items:flex-start' },
+          favImg(`${p.origin}/favicon.ico`),
+          h('div', { class: 'grow' }, h('div', { class: 't' }, host), h('div', { class: 'u' }, p.username || '(ইউজারনেম নেই)'), passEl),
+          h('div', { style: 'display:flex;flex-direction:column;align-items:flex-end' },
+            h('button', { class: 'link', onclick: async (e) => { shown = !shown; passEl.textContent = shown ? await api.do('password-reveal', p.id) : '••••••••'; e.target.textContent = shown ? 'লুকান' : 'দেখুন'; } }, 'দেখুন'),
+            h('button', { class: 'link', onclick: async (e) => { await api.do('password-copy', p.id); e.target.textContent = 'কপি হয়েছে ✓'; } }, 'কপি'),
+            h('button', { class: 'link', style: 'color:var(--danger)', onclick: async () => { if (confirm(host + '-এর পাসওয়ার্ড মুছে ফেলবেন?')) { await api.do('password-delete', p.id); renderPanel(); } } }, 'মুছুন'))
+        ));
+      }
+    };
+    draw('');
+    return h('div', {},
+      h('div', { class: 'card' },
+        toggleRow('পাসওয়ার্ড সেভ করার প্রস্তাব দিন', 'লগইনের পর জিজ্ঞেস করবে; পরের বার নিজে থেকে পূরণ হবে', 'savePasswords', s.savePasswords),
+        toggleRow('ফর্মের আগের লেখা পরামর্শ দিন', `আগে লেখা নাম, ঠিকানা, নোট ইত্যাদি আবার দেখাবে (${bn(formCount)}টি সংরক্ষিত)`, 'autofillForms', s.autofillForms),
+        h('button', { class: 'link', onclick: async () => { if (confirm('ফর্মের সব সংরক্ষিত লেখা মুছে ফেলবেন?')) { await api.do('form-history-clear'); renderPanel(); } } }, 'ফর্মের সংরক্ষিত লেখা মুছুন')
+      ),
+      h('div', { class: 'card' },
+        h('h3', {}, 'Chrome থেকে পাসওয়ার্ড আনুন'),
+        h('div', { class: 'muted', style: 'margin-bottom:8px' }, 'Chrome-এ: Settings → Passwords (Google Password Manager) → Settings → "Export passwords" → .csv ফাইল সেভ করুন। তারপর এখানে সেই ফাইল দিন। কাজ শেষে .csv ফাইলটি মুছে ফেলবেন।'),
+        h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap' },
+          h('button', { class: 'btn', onclick: async () => { const r = await api.do('passwords-import-csv'); if (r) { alert(r.error || `${bn(r.count)}টি পাসওয়ার্ড আনা হয়েছে। এখন নিরাপত্তার জন্য ফাইলটি মুছে ফেলুন:\n${r.file}`); renderPanel(); } } }, 'CSV থেকে আনুন'),
+          h('button', { class: 'btn ghost', onclick: async () => { const r = await api.do('passwords-export-csv'); if (r) alert('সেভ হয়েছে: ' + r.path); } }, 'এক্সপোর্ট'))
+      ),
+      h('input', { class: 'field search-small', placeholder: `সেভ করা পাসওয়ার্ডে খুঁজুন (${bn(list.length)}টি)`, oninput: (e) => draw(e.target.value.toLowerCase()) }),
+      listBox,
+      never.length ? h('div', { class: 'card', style: 'margin-top:12px' }, h('h3', {}, 'যেসব সাইটে কখনো সেভ হবে না'),
+        ...never.map((o) => h('div', { class: 'row' }, h('div', { class: 'grow' }, o.replace(/^https?:\/\//, '')), h('button', { class: 'link', onclick: async () => { await api.do('never-save-remove', o); renderPanel(); } }, 'সরান')))) : null
+    );
   },
 
   async downloads() {
@@ -360,7 +478,21 @@ const PANELS = {
         sel('searchEngine', [['google', 'Google'], ['duckduckgo', 'DuckDuckGo (প্রাইভেট)'], ['brave', 'Brave Search (প্রাইভেট)'], ['bing', 'Bing']]),
         h('label', { class: 'lbl' }, 'হোম পেজ'),
         h('input', { class: 'field', value: s.homePage, onchange: (e) => api.do('set-setting', { key: 'homePage', value: e.target.value.trim() || 'ittihad://newtab' }) }),
-        toggleRow('বুকমার্ক বার দেখান', null, 'showBookmarksBar', s.showBookmarksBar)
+        toggleRow('বুকমার্ক বার দেখান', 'Ctrl+Shift+B', 'showBookmarksBar', s.showBookmarksBar),
+        h('label', { class: 'lbl' }, 'ব্রাউজার চালু হলে'),
+        sel('startup', [['continue', 'আগের খোলা ট্যাবগুলো ফিরিয়ে আনুন'], ['newtab', 'নতুন ট্যাব খুলুন'], ['home', 'হোম পেজ খুলুন']]),
+        toggleRow('বানান পরীক্ষা (ইংরেজি)', 'ভুল বানানের নিচে লাল দাগ; রাইট-ক্লিকে সংশোধন', 'spellcheck', s.spellcheck !== false),
+        toggleRow('ঠিকানা বারে সার্চ পরামর্শ', 'লেখার সময় সার্চ ইঞ্জিন থেকে পরামর্শ আনে', 'searchSuggest', s.searchSuggest !== false)
+      ),
+      h('div', { class: 'card' },
+        h('h3', {}, '🕌 নামাজের সময় ও তারিখ (নতুন ট্যাবে)'),
+        toggleRow('নতুন ট্যাবে নামাজের সময় দেখান', null, 'showPrayer', s.showPrayer !== false),
+        h('label', { class: 'lbl' }, 'জেলা'),
+        sel('prayerCity', Object.entries(CITY_NAMES)),
+        h('label', { class: 'lbl' }, 'হিজরি তারিখ সমন্বয় (চাঁদ দেখা অনুযায়ী)'),
+        h('select', { onchange: (e) => api.do('set-setting', { key: 'hijriAdjust', value: Number(e.target.value) }) },
+          ...[[-2, '−২ দিন'], [-1, '−১ দিন'], [0, 'সমন্বয় নেই'], [1, '+১ দিন'], [2, '+২ দিন']].map(([v, t]) => h('option', { value: v, selected: Number(s.hijriAdjust || 0) === v }, t))),
+        h('div', { class: 'muted', style: 'margin-top:6px' }, 'সময় গাণিতিকভাবে হিসাব করা (করাচি পদ্ধতি, হানাফি আসর) — স্থানীয় মসজিদের সময়ের সাথে ১-২ মিনিট পার্থক্য হতে পারে।')
       ),
       h('div', { class: 'card' },
         h('h3', {}, 'চেহারা'),
@@ -369,6 +501,7 @@ const PANELS = {
         toggleRow('ওয়েবসাইটগুলোও ডার্ক করুন', 'যেসব সাইটে ডার্ক মোড নেই সেগুলোও ডার্ক দেখাবে (রিস্টার্ট লাগবে)', 'forceDarkPages', s.forceDarkPages),
         h('button', { class: 'link', onclick: () => api.do('relaunch') }, 'এখনই ব্রাউজার রিস্টার্ট করুন')
       ),
+      await syncCard(),
       h('div', { class: 'card' },
         h('h3', {}, 'Chrome থেকে আনুন ও ব্যাকআপ'),
         h('div', { class: 'muted', style: 'margin-bottom:8px' }, 'এই কম্পিউটারের Chrome, Edge ও Brave-এর বুকমার্ক ও হিস্টোরি এক ক্লিকে চলে আসবে।'),
@@ -404,6 +537,32 @@ const PANELS = {
     );
   }
 };
+
+async function syncCard() {
+  const st = await api.do('sync-status');
+  const passInput = h('input', { class: 'field', type: 'password', placeholder: st.hasPass ? '•••••••• (সেট করা আছে — বদলাতে নতুন লিখুন)' : 'সিঙ্ক পাসওয়ার্ড (কমপক্ষে ৮ অক্ষর)' });
+  const status = h('div', { class: 'muted', style: 'margin-top:8px' },
+    st.enabled ? (st.lastError ? '⚠ ' + st.lastError : st.lastSync ? `✓ সর্বশেষ সিঙ্ক: ${new Date(st.lastSync).toLocaleString('bn-BD')} · ${bn(st.devices)}টি কম্পিউটার যুক্ত` : 'সিঙ্ক হচ্ছে…') : 'সিঙ্ক বন্ধ আছে');
+  return h('div', { class: 'card' },
+    h('h3', {}, '🔄 Ittihad Sync (Google Drive দিয়ে)'),
+    h('div', { class: 'muted', style: 'margin-bottom:8px' }, 'বুকমার্ক, পাসওয়ার্ড, হিস্টোরি, ফর্মের লেখা ও সেটিংস আপনার সব কম্পিউটারে একই থাকবে। ডেটা আপনার সিঙ্ক পাসওয়ার্ড দিয়ে এনক্রিপ্ট হয়ে Drive-এ থাকে — Google-ও পড়তে পারে না।'),
+    h('label', { class: 'lbl' }, '১. সিঙ্ক ফোল্ডার (Google Drive for Desktop-এর ফোল্ডার)'),
+    h('div', { style: 'display:flex;gap:6px;align-items:center' },
+      h('div', { class: 'field', style: 'display:flex;align-items:center;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;flex:1', title: st.folder }, st.folder || 'নির্বাচন করা হয়নি'),
+      h('button', { class: 'btn ghost', onclick: async () => { if (await api.do('sync-choose-folder')) renderPanel(); } }, 'বাছাই')),
+    h('label', { class: 'lbl' }, '২. সিঙ্ক পাসওয়ার্ড (সব কম্পিউটারে একই দিন — হারালে ডেটা ফেরত পাওয়া যাবে না)'),
+    h('div', { style: 'display:flex;gap:6px' }, passInput,
+      h('button', { class: 'btn ghost', onclick: async () => { const r = await api.do('sync-set-pass', passInput.value); if (r.error) alert(r.error); else { passInput.value = ''; renderPanel(); } } }, 'সেভ')),
+    h('div', { class: 'row', style: 'margin-top:6px' },
+      h('div', { class: 'grow' }, h('div', {}, '৩. সিঙ্ক চালু করুন')),
+      h('input', { type: 'checkbox', class: 'toggle', checked: st.enabled, onchange: async (e) => {
+        if (e.target.checked && (!st.folder || !st.hasPass)) { alert('আগে ফোল্ডার বাছাই করুন ও সিঙ্ক পাসওয়ার্ড সেভ করুন'); e.target.checked = false; return; }
+        const r = await api.do('sync-enable', e.target.checked); if (r && r.error) alert(r.error); renderPanel();
+      } })),
+    status,
+    st.enabled ? h('button', { class: 'link', onclick: async (e) => { e.target.textContent = 'সিঙ্ক হচ্ছে…'; const r = await api.do('sync-now'); if (r.error) alert(r.error); renderPanel(); } }, 'এখনই সিঙ্ক করুন') : null
+  );
+}
 
 function item(title, url, onDelete, meta) {
   let host = ''; try { host = new URL(url).hostname; } catch (_) {}
