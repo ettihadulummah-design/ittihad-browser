@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>নতুন ট্যাব</title>
+<style>
+  :root { --accent:#0b7a4b; --bg:#ffffff; --text:#1f1f1f; --muted:#5f6368; --box:#f1f3f4; --tile:#f1f3f4; color-scheme: light dark; }
+  @media (prefers-color-scheme: dark) { :root { --accent:#4cc38a; --bg:#202124; --text:#e8eaed; --muted:#9aa0a6; --box:#303134; --tile:#35363a; } }
+  body.vault { --accent:#d4a017 !important; }
+  body.incognito { --bg:#202124; --text:#e8eaed; --muted:#9aa0a6; --box:#303134; --tile:#35363a; --accent:#4cc38a; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--text); font-family:"Segoe UI","Noto Sans Bengali","Hind Siliguri",system-ui,sans-serif; }
+  main { display:flex; flex-direction:column; align-items:center; padding-top:8vh; padding-left:12px; padding-right:12px; }
+
+  .logo { width:120px; height:120px; object-fit:contain; border-radius:50%; padding:6px; }
+  @media (prefers-color-scheme: dark) { .logo { background:#f4f1e8; padding:12px; box-shadow:0 0 0 4px rgba(255,255,255,.08); } }
+  body.incognito .logo { background:#f4f1e8; padding:12px; }
+  .tag { margin:-18px 0 26px; color:var(--muted); font-size:14px; }
+  h1 { font-size:28px; font-weight:600; margin:14px 0 26px; letter-spacing:.3px; }
+  h1 span { color:var(--accent); }
+  form { width:min(584px, 90vw); }
+  .search { display:flex; align-items:center; gap:10px; height:48px; padding:0 18px; border-radius:24px; background:var(--box); border:1px solid transparent; }
+  .search:focus-within { border-color:var(--accent); box-shadow:0 1px 8px rgba(0,0,0,.15); }
+  .search svg { width:20px; height:20px; color:var(--muted); flex:none; }
+  .search input { flex:1; border:0; outline:0; background:transparent; color:var(--text); font:inherit; font-size:16px; }
+  .tiles { display:grid; grid-template-columns:repeat(auto-fill, 84px); justify-content:center; gap:8px; width:min(620px, 92vw); margin-top:34px; }
+  .tile { display:flex; flex-direction:column; align-items:center; gap:10px; padding:14px 6px; border-radius:12px; text-decoration:none; color:var(--text); }
+  .tile:hover { background:var(--box); }
+  .tile .ic { width:48px; height:48px; border-radius:50%; background:var(--tile); display:grid; place-items:center; }
+  .tile .ic img { width:24px; height:24px; }
+  .tile span { font-size:12.5px; max-width:100px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  .stat { margin-top:30px; font-size:13px; color:var(--muted); display:flex; align-items:center; gap:8px; }
+  .stat b { color:var(--accent); }
+  .incog { max-width:560px; text-align:center; color:var(--muted); line-height:1.7; font-size:14px; margin-top:24px; }
+  .dates { margin:-14px 0 22px; color:var(--muted); font-size:13px; text-align:center; line-height:1.7; }
+  .dates b { color:var(--text); font-weight:600; }
+  .prayer { display:flex; gap:6px; margin-top:26px; flex-wrap:wrap; justify-content:center; }
+  .pt { min-width:64px; padding:10px 8px; border-radius:12px; background:var(--box); text-align:center; }
+  .pt .n { font-size:12px; color:var(--muted); }
+  .pt .v { font-size:16px; font-weight:600; margin-top:2px; }
+  .pt.next { background:var(--accent); color:#fff; }
+  .pt.next .n { color:rgba(255,255,255,.85); }
+  .pt.minor .v { font-size:14px; font-weight:500; }
+  .next-line { margin-top:10px; font-size:13px; color:var(--muted); text-align:center; }
+  .next-line b { color:var(--accent); }
+  footer { margin:28px 0 16px; width:100%; text-align:center; color:var(--muted); font-size:12px; }
+</style>
+</head>
+<body>
+<main>
+  <img class="logo" src="logo.png" alt="Ittihadul Ummah">
+  <h1><span>Ittihad</span> Browser</h1>
+  <div class="tag">ইত্তেহাদুল উম্মাহ ফাউন্ডেশন · উম্মাহ বিনির্মাণে নিরলস পথচলা</div>
+  <div class="dates" id="dates"></div>
+  <form id="f">
+    <label class="search">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+      <input id="q" autofocus placeholder="সার্চ করুন বা ওয়েব ঠিকানা লিখুন" autocomplete="off">
+    </label>
+  </form>
+  <div id="prayerBox" hidden>
+    <div class="prayer" id="prayer"></div>
+    <div class="next-line" id="nextLine"></div>
+  </div>
+  <div class="tiles" id="tiles"></div>
+  <div class="incog" id="incog" hidden>
+    আপনি <b>ইনকগনিটো মোডে</b> আছেন। এই উইন্ডোর হিস্টোরি, কুকি ও সাইট ডেটা সংরক্ষণ হবে না — সব ইনকগনিটো উইন্ডো বন্ধ করলেই মুছে যাবে।
+    তবে আপনার ইন্টারনেট সেবাদাতা বা অফিস নেটওয়ার্ক কার্যকলাপ দেখতে পারে — পুরো গোপনীয়তার জন্য VPN চালু করুন।
+  </div>
+  <div class="stat" id="stat"></div>
+</main>
+<footer>ইত্তেহাদুল উম্মাহ ফাউন্ডেশন</footer>
+<script src="islamic.js"></script>
+<script>
+  const BN = (n) => Number(n).toLocaleString('bn-BD', { useGrouping: false });
+  function renderDates(adj) {
+    const now = new Date();
+    const g = now.toLocaleDateString('bn-BD', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).replace(/,/g, '');
+    const b = IttihadIslamic.banglaDate(now), hj = IttihadIslamic.hijriDate(now, adj);
+    const parts = g.split(' ');
+    document.getElementById('dates').innerHTML = '';
+    const el = document.getElementById('dates');
+    const add = (txt, bold) => { const s = document.createElement(bold ? 'b' : 'span'); s.textContent = txt; el.append(s); };
+    add(parts[0], true); add(' · ' + parts.slice(1).join(' ') + ' · ' + `${b.day} ${b.month} ${b.year} বঙ্গাব্দ` + ' · ' + `${hj.day} ${hj.month} ${hj.year} হিজরি`);
+  }
+  function renderPrayer(city) {
+    const c = IttihadIslamic.CITIES[city] || IttihadIslamic.CITIES.dhaka;
+    const now = new Date();
+    const t = IttihadIslamic.prayerTimes(now, c[0], c[1], 6);
+    const list = [['fajr', 'ফজর'], ['sunrise', 'সূর্যোদয়', true], ['dhuhr', now.getDay() === 5 ? 'জুমআ' : 'জোহর'], ['asr', 'আসর'], ['maghrib', 'মাগরিব'], ['isha', 'এশা']];
+    const fmt = (d) => { const h = d.getHours() % 12 || 12; return BN(h) + ':' + BN(String(d.getMinutes()).padStart(2, '0')).padStart(2, '০'); };
+    let next = null;
+    for (const [k, n, minor] of list) { const d = IttihadIslamic.toDate(now, t[k]); if (!minor && d > now && !next) next = { k, n, d }; }
+    if (!next) { const tm = new Date(now.getTime() + 86400000); const tt = IttihadIslamic.prayerTimes(tm, c[0], c[1], 6); next = { k: 'fajr', n: 'ফজর', d: IttihadIslamic.toDate(tm, tt.fajr), tomorrow: true }; }
+    const box = document.getElementById('prayer'); box.textContent = '';
+    for (const [k, n, minor] of list) {
+      const d = document.createElement('div'); d.className = 'pt' + (minor ? ' minor' : '') + (next.k === k && !next.tomorrow ? ' next' : '');
+      const a = document.createElement('div'); a.className = 'n'; a.textContent = n;
+      const v = document.createElement('div'); v.className = 'v'; v.textContent = fmt(IttihadIslamic.toDate(now, t[k]));
+      d.append(a, v); box.append(d);
+    }
+    const mins = Math.max(0, Math.round((next.d - now) / 60000));
+    const hh = Math.floor(mins / 60), mm = mins % 60;
+    const line = document.getElementById('nextLine'); line.textContent = '';
+    line.append(document.createTextNode(`${next.tomorrow ? 'আগামীকাল ' : ''}${next.n}-এর ওয়াক্ত শুরু হতে বাকি `));
+    const b = document.createElement('b'); b.textContent = (hh ? BN(hh) + ' ঘণ্টা ' : '') + BN(mm) + ' মিনিট'; line.append(b);
+    document.getElementById('prayerBox').hidden = false;
+  }
+  document.getElementById('f').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const q = document.getElementById('q').value.trim();
+    if (q) location.href = 'ittihad://go/?q=' + encodeURIComponent(q);
+  });
+  // অ্যাপ নিজে ডেটা পাঠায় (window.__setData)
+  window.__setData = (d) => {
+    if (d.incognito) { document.body.classList.add('incognito'); document.getElementById('incog').hidden = false; }
+    if (d.vault) {
+      document.body.classList.add('incognito', 'vault');
+      const box = document.getElementById('incog'); box.hidden = false;
+      box.textContent = '🔒 আপনি সুরক্ষিত উইন্ডোতে আছেন। এখানকার লগইন, হিস্টোরি, বুকমার্ক ও পাসওয়ার্ড মাস্টার পাসওয়ার্ড দিয়ে সুরক্ষিত — সাধারণ উইন্ডো থেকে দেখা যায় না। কাজ শেষে উইন্ডো বন্ধ করুন বা লক বোতাম চাপুন।';
+    }
+    renderDates(d.hijriAdjust || 0);
+    if (d.showPrayer !== false) { renderPrayer(d.prayerCity); setInterval(() => { renderPrayer(d.prayerCity); renderDates(d.hijriAdjust || 0); }, 30000); }
+    const box = document.getElementById('tiles');
+    for (const b of d.bookmarks) {
+      let host = ''; try { host = new URL(b.url).hostname; } catch (_) { continue; }
+      const a = document.createElement('a'); a.className = 'tile'; a.href = b.url; a.title = b.url;
+      const ic = document.createElement('div'); ic.className = 'ic';
+      const img = document.createElement('img'); img.src = 'https://' + host + '/favicon.ico';
+      img.onerror = () => { img.remove(); ic.textContent = (b.title || host)[0].toUpperCase(); };
+      ic.append(img);
+      const t = document.createElement('span'); t.textContent = b.title;
+      a.append(ic, t); box.append(a);
+    }
+    if (d.blocked) document.getElementById('stat').innerHTML =
+      '🛡️ Ittihad এখন পর্যন্ত <b>' + Number(d.blocked).toLocaleString('bn-BD') + '</b>টি বিজ্ঞাপন ও ট্র্যাকার ব্লক করেছে';
+  };
+</script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ittihad_green">#0B7A4B</color>
+    <color name="ittihad_green_light">#4CC38A</color>
+    <color name="bar_bg">#FFFFFF</color>
+    <color name="omni_bg">#EEF1F4</color>
+    <color name="text_main">#1F1F1F</color>
+    <color name="text_muted">#5F6368</color>
+</resources>

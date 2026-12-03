@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Ittihad" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/ittihad_green</item>
+        <item name="colorSecondary">@color/ittihad_green</item>
+        <item name="android:statusBarColor">@color/bar_bg</item>
+        <item name="android:navigationBarColor">@color/bar_bg</item>
+        <item name="android:windowBackground">@color/bar_bg</item>
+    </style>
+</resources>
