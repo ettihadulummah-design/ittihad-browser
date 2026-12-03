@@ -65,6 +65,20 @@
     <div id="panel-body"></div>
   </aside>
 
+  <div id="lockscreen" hidden>
+    <div class="lock-box">
+      <img src="../../assets/icon.png" alt="">
+      <h2>🔒 সুরক্ষিত উইন্ডো লক করা</h2>
+      <p>ট্যাব ও লগইন চালু আছে। দেখতে মাস্টার পাসওয়ার্ড দিন।</p>
+      <form id="unlock-form" autocomplete="off">
+        <input id="unlock-pass" type="password" placeholder="মাস্টার পাসওয়ার্ড" spellcheck="false">
+        <button type="submit" class="btn">আনলক</button>
+      </form>
+      <div id="unlock-err"></div>
+      <button id="vault-close" class="link">সুরক্ষিত উইন্ডো সম্পূর্ণ বন্ধ করুন</button>
+    </div>
+  </div>
+
   <script src="ui.js"></script>
 </body>
 </html>

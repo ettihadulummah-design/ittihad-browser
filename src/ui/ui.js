@@ -156,7 +156,8 @@ function renderBookmarksBar() {
 api.on('state', (s) => {
   S = s;
   renderTabs(); renderToolbar(); renderBookmarksBar();
-  document.title = (s.tabs.find((t) => t.id === s.activeId) || {}).title || 'Ittihad Browser';
+  document.title = s.locked ? 'Ittihad Browser — লক করা' : (s.tabs.find((t) => t.id === s.activeId) || {}).title || 'Ittihad Browser';
+  showLock(!!s.locked);
   if (panel === 'shield') renderPanel();
   if (panel === 'vpn') updateVpnHero();
   layout();
@@ -175,6 +176,25 @@ $('dl').onclick = () => togglePanel('downloads');
 $('incog-badge').onclick = () => {};
 $('vault-badge').onclick = () => api.cmd('vault-lock');
 $('update-badge').onclick = () => api.do('update-install');
+
+// ---------- সুরক্ষিত উইন্ডোর লক স্ক্রিন ----------
+let lockShown = false;
+function showLock(on) {
+  if (on === lockShown) return;
+  lockShown = on;
+  $('lockscreen').hidden = !on;
+  if (on) { closePanel(); $('findbar').hidden = true; $('unlock-err').textContent = ''; $('unlock-pass').value = ''; setTimeout(() => $('unlock-pass').focus(), 50); document.title = 'Ittihad Browser — লক করা'; }
+}
+api.on('vault-locked', (on) => showLock(!!on));
+$('unlock-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const pass = $('unlock-pass').value; if (!pass) return;
+  $('unlock-err').textContent = 'যাচাই হচ্ছে…';
+  const r = await api.do('vault-unlock', pass);
+  $('unlock-pass').value = '';
+  if (r && r.ok) showLock(false); else $('unlock-err').textContent = (r && r.error) || 'আনলক করা যায়নি';
+});
+$('vault-close').onclick = () => { if (confirm('সব সুরক্ষিত উইন্ডো বন্ধ হবে। লগইন ও ট্যাব সংরক্ষিত থাকবে — পরেরবার মাস্টার পাসওয়ার্ড দিয়ে খুললে আবার ফিরে আসবে।')) api.do('vault-close'); };
 $('theme').onclick = () => api.cmd('toggle-theme');
 $('titlebar').addEventListener('dblclick', (e) => { if (e.target.classList.contains('drag-fill')) api.cmd('win-max'); });
 
@@ -553,9 +573,12 @@ const PANELS = {
       await updateCard(),
       h('div', { class: 'card' },
         h('h3', {}, '🔒 সুরক্ষিত উইন্ডো'),
-        h('div', { class: 'muted', style: 'margin-bottom:8px' }, 'ইনকগনিটোর মতো আলাদা উইন্ডো, কিন্তু লগইন ও তথ্য মনে রাখে — আর মাস্টার পাসওয়ার্ড ছাড়া কেউ খুলতে পারে না। এর হিস্টোরি, বুকমার্ক ও পাসওয়ার্ড এনক্রিপ্ট করে আলাদা রাখা হয়। শর্টকাট: Ctrl+Shift+L'),
+        h('div', { class: 'muted', style: 'margin-bottom:8px' }, 'গুরুত্বপূর্ণ কন্ট্রোল প্যানেলের জন্য আলাদা উইন্ডো: লগইন সবসময় থাকে, বন্ধ করে খুললে সব ট্যাব ফিরে আসে — কিন্তু মাস্টার পাসওয়ার্ড ছাড়া কেউ দেখতে পারে না। হিস্টোরি, বুকমার্ক, পাসওয়ার্ড ও লগইন এনক্রিপ্টেড। শর্টকাট: Ctrl+Shift+L। ট্যাবে রাইট-ক্লিক → "সেশন সচল রাখুন" দিলে প্যানেল অটো-লগআউট হবে না।'),
         h('button', { class: 'btn', onclick: () => api.do('vault-open') }, 'সুরক্ষিত উইন্ডো খুলুন'),
-        h('label', { class: 'lbl' }, 'অব্যবহৃত থাকলে নিজে থেকে লক হবে'),
+        toggleRow('আগের ট্যাব ও লগইন ফিরিয়ে আনুন', 'খোলার সময় শেষবারের সব ট্যাব (কন্ট্রোল প্যানেল) লগইনসহ চালু হবে', 'vaultRestoreTabs', s.vaultRestoreTabs !== false),
+        toggleRow('স্ক্রিনশট ও স্ক্রিন-শেয়ার থেকে লুকান', 'স্ক্রিনশট, রেকর্ডিং বা মিটিংয়ে স্ক্রিন শেয়ারে উইন্ডোটি কালো দেখাবে (নতুন উইন্ডো থেকে কার্যকর)', 'vaultScreenProtect', s.vaultScreenProtect !== false),
+        toggleRow('কম্পিউটার লক/স্লিপ হলে লক করুন', 'Windows+L চাপলে বা কম্পিউটার ঘুমালে সাথে সাথে লক স্ক্রিন', 'vaultLockOnAway', s.vaultLockOnAway !== false),
+        h('label', { class: 'lbl' }, 'অব্যবহৃত থাকলে লক স্ক্রিন আসবে (ট্যাব ও লগইন চালু থাকে)'),
         h('select', { onchange: (e) => api.do('set-setting', { key: 'vaultAutoLock', value: Number(e.target.value) }) },
           ...[[5, '৫ মিনিট পর'], [10, '১০ মিনিট পর'], [30, '৩০ মিনিট পর'], [60, '১ ঘণ্টা পর'], [0, 'শুধু উইন্ডো বন্ধ করলে']].map(([v, t]) => h('option', { value: v, selected: Number(s.vaultAutoLock ?? 10) === v }, t))),
         h('button', { class: 'link', style: 'margin-top:8px', onclick: async () => { if (await api.do('master-change')) alert('মাস্টার পাসওয়ার্ড সেট হয়েছে'); } }, 'মাস্টার পাসওয়ার্ড বদলান / তৈরি করুন')

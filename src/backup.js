@@ -20,17 +20,22 @@ function slimCookies(list) {
     .map((c) => ({ domain: c.domain, name: c.name, value: c.value, path: c.path, secure: c.secure, httpOnly: c.httpOnly, expirationDate: c.expirationDate, sameSite: c.sameSite, hostOnly: c.hostOnly }));
 }
 
-async function importCookies(ses, list) {
+async function importCookies(ses, list, { allowSession = false, skipExisting = false } = {}) {
   let ok = 0;
+  let have = null;
+  if (skipExisting) { have = new Set((await ses.cookies.get({}).catch(() => [])).map((c) => c.domain + '|' + c.name + '|' + c.path)); }
   for (const c of list || []) {
-    if (!c.expirationDate || c.expirationDate * 1000 < Date.now()) continue;
+    if (have && have.has(c.domain + '|' + c.name + '|' + c.path)) continue;
+    if (c.expirationDate && c.expirationDate * 1000 < Date.now()) continue;
+    if (!c.expirationDate && !allowSession) continue;
     const host = String(c.domain || '').replace(/^\./, '');
     if (!host) continue;
     const d = {
       url: (c.secure ? 'https://' : 'http://') + host + (c.path || '/'),
       name: c.name, value: c.value, path: c.path || '/', secure: !!c.secure, httpOnly: !!c.httpOnly,
-      expirationDate: c.expirationDate, sameSite: c.sameSite || 'unspecified'
+      sameSite: c.sameSite || 'unspecified'
     };
+    if (c.expirationDate) d.expirationDate = c.expirationDate;      // না থাকলে সেশন কুকি
     if (!c.hostOnly && !String(c.name).startsWith('__Host-')) d.domain = c.domain;
     try { await ses.cookies.set(d); ok++; } catch (_) {}
   }

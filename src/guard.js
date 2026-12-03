@@ -41,7 +41,9 @@ class Guard {
     if (wait) return { ok: false, error: `অনেকবার ভুল হয়েছে। ${bn(wait)} সেকেন্ড পর আবার চেষ্টা করুন।`, wait };
     const h = kdf(pass, Buffer.from(m.salt, 'base64'));
     const ok = crypto.timingSafeEqual(h, Buffer.from(m.hash, 'base64'));
+    const log = m.log || (m.log = []);
     if (!ok) {
+      log.push({ t: Date.now(), ok: false }); if (log.length > 50) log.splice(0, log.length - 50);
       m.fails = (m.fails || 0) + 1;
       let msg = 'পাসওয়ার্ড ভুল হয়েছে।';
       if (m.fails >= 5) {
@@ -52,6 +54,11 @@ class Guard {
       this.store.save();
       return { ok: false, error: msg };
     }
+    // শেষ সফল খোলার পর কতবার ভুল চেষ্টা হয়েছে — অনুপ্রবেশের সতর্কতা
+    let prevOk = 0, failsSince = 0;
+    for (let i = log.length - 1; i >= 0; i--) { if (log[i].ok) { prevOk = log[i].t; break; } failsSince++; }
+    this.lastSummary = { prevOk, failsSince };
+    log.push({ t: Date.now(), ok: true }); if (log.length > 50) log.splice(0, log.length - 50);
     m.fails = 0; m.lockUntil = 0; this.store.save();
     if (!this.key) this.openVault(pass);     // আগে থেকে খোলা থাকলে মেমোরির ডেটাই রাখা
     return { ok: true };

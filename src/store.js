@@ -21,6 +21,9 @@ const DEFAULTS = {
     prayerCity: 'dhaka',
     hijriAdjust: 0,                  // হিজরি তারিখ সমন্বয় (−২ … +২ দিন)
     vaultAutoLock: 10,               // সুরক্ষিত উইন্ডো কত মিনিট অব্যবহৃত থাকলে লক হবে
+    vaultRestoreTabs: true,          // সুরক্ষিত উইন্ডো খুললে আগের ট্যাব ফিরে আসবে
+    vaultScreenProtect: true,        // স্ক্রিনশট/স্ক্রিন-শেয়ারে সুরক্ষিত উইন্ডো ঢাকা থাকবে
+    vaultLockOnAway: true,           // Windows লক বা স্লিপ হলে সুরক্ষিত উইন্ডো লক
     showBookmarksBar: true,
     theme: 'system',                 // system | light | dark
     blockNotifications: true,

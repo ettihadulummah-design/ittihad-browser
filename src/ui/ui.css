@@ -213,3 +213,17 @@ body.vault {
 .lock-ic { font-size: 40px; }
 #update-badge { background: #e8f0fe; color: #1a56c4; cursor: pointer; }
 body.dark #update-badge, body.incognito #update-badge, body.vault #update-badge { background: #1e3352; color: #8ab4f8; }
+
+/* সুরক্ষিত উইন্ডোর লক স্ক্রিন */
+#lockscreen { position: fixed; inset: 0; z-index: 9999; background: radial-gradient(circle at 50% 35%, #2e2918, #14120c 70%);
+  display: grid; place-items: center; -webkit-app-region: drag; }
+#lockscreen .lock-box { text-align: center; color: #f1e9d2; width: 360px; -webkit-app-region: no-drag; }
+#lockscreen img { width: 84px; height: 84px; border-radius: 50%; box-shadow: 0 0 0 4px rgba(212,160,23,.35), 0 0 40px rgba(212,160,23,.25); }
+#lockscreen h2 { font-size: 19px; margin: 18px 0 6px; }
+#lockscreen p { color: #b3a985; margin: 0 0 18px; font-size: 13px; }
+#unlock-form { display: flex; gap: 8px; }
+#unlock-pass { flex: 1; height: 40px; border-radius: 20px; border: 2px solid #4a4330; background: #1c1a13; color: #f1e9d2; padding: 0 16px; font: inherit; font-size: 15px; outline: none; user-select: text; }
+#unlock-pass:focus { border-color: #d4a017; }
+#lockscreen .btn { background: #d4a017; color: #1b1912; border-radius: 20px; padding: 0 22px; }
+#unlock-err { color: #f28b82; min-height: 20px; margin-top: 10px; font-size: 13px; }
+#vault-close { color: #b3a985; margin-top: 18px; text-decoration: underline; }
