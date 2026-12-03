@@ -1,7 +1,7 @@
 {
   "name": "ittihad-browser",
   "productName": "Ittihad Browser",
-  "version": "1.7.0",
+  "version": "1.7.1",
   "description": "Ittihad Browser — দ্রুত, হালকা ও নিরাপদ ব্রাউজার। বিল্ট-ইন অ্যাড ব্লকার ও VPN/প্রক্সি সহ।",
   "main": "src/main.js",
   "author": "Ittihadul Ummah",
