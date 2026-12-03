@@ -1,3 +1,5 @@
+# GitHub-এ পুশ করলে স্বয়ংক্রিয়ভাবে Windows .exe তৈরি হবে
+# (Actions ট্যাব → সর্বশেষ রান → Artifacts থেকে ডাউনলোড করুন)
 name: Build Ittihad Browser
 
 on:
@@ -22,9 +24,17 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Ittihad-Browser-Windows
-          path: dist/*.exe
-      - name: Publish release
+          path: |
+            dist/*.exe
+            dist/latest.yml
+
+      # v* ট্যাগ দিয়ে Release বানালে .exe ও latest.yml যুক্ত হয় —
+      # latest.yml দেখেই সবার ব্রাউজার নতুন ভার্সন খুঁজে পায় ও নিজে আপডেট হয়
+      - name: Publish release (when a v* tag is pushed)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/*.exe
+          files: |
+            dist/*.exe
+            dist/*.exe.blockmap
+            dist/latest.yml
