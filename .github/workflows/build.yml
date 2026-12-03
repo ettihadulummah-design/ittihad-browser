@@ -1,12 +1,21 @@
-# GitHub-এ পুশ করলে স্বয়ংক্রিয়ভাবে Windows .exe তৈরি হবে
-# (Actions ট্যাব → সর্বশেষ রান → Artifacts থেকে ডাউনলোড করুন)
+# Ittihad Browser — Windows .exe বিল্ড ও রিলিজ
+#
+# • main-এ ফাইল আপলোড করলে: শুধু বিল্ড হয় (Actions → রান → Artifacts থেকে .exe)
+# • নতুন ভার্সন প্রকাশ করতে: Actions → "Build Ittihad Browser" → "Run workflow"
+#   → "রিলিজ প্রকাশ করুন" টিক দিন → Run workflow
+#   package.json-এর ভার্সন দেখে নিজেই v-ট্যাগ, খসড়া রিলিজ, ফাইল যোগ ও প্রকাশ করবে।
+#   (Immutable releases চালু থাকলেও কাজ করে — ফাইল আগে যোগ হয়, প্রকাশ পরে)
 name: Build Ittihad Browser
 
 on:
   push:
     branches: [main]
-    tags: ['v*']
   workflow_dispatch:
+    inputs:
+      release:
+        description: 'রিলিজ প্রকাশ করুন (সবার ব্রাউজার আপডেট পাবে)'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -16,25 +25,56 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+
+      - name: Read version
+        id: ver
+        shell: bash
+        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Stop if this version was already released
+        if: ${{ inputs.release }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "v${{ steps.ver.outputs.version }}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "::error::v${{ steps.ver.outputs.version }} আগেই প্রকাশিত হয়েছে। package.json-এ ভার্সন বাড়িয়ে আবার চালান।"
+            exit 1
+          fi
+
       - run: npm install --no-audit --no-fund
       - run: npm run dist:win
+
       - uses: actions/upload-artifact@v4
         with:
-          name: Ittihad-Browser-Windows
+          name: Ittihad-Browser-${{ steps.ver.outputs.version }}
           path: |
             dist/*.exe
             dist/latest.yml
 
-      # v* ট্যাগ দিয়ে Release বানালে .exe ও latest.yml যুক্ত হয় —
-      # latest.yml দেখেই সবার ব্রাউজার নতুন ভার্সন খুঁজে পায় ও নিজে আপডেট হয়
-      - name: Publish release (when a v* tag is pushed)
-        if: startsWith(github.ref, 'refs/tags/v')
+      # ১) খসড়া রিলিজ বানিয়ে ফাইল যোগ
+      - name: Create draft release with files
+        if: ${{ inputs.release }}
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: v${{ steps.ver.outputs.version }}
+          name: Ittihad Browser ${{ steps.ver.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          draft: true
+          fail_on_unmatched_files: true
           files: |
             dist/*.exe
             dist/*.exe.blockmap
             dist/latest.yml
+
+      # ২) সব ফাইল যোগ হওয়ার পর প্রকাশ — latest.yml দেখে সবার ব্রাউজার নিজে আপডেট হয়
+      - name: Publish release
+        if: ${{ inputs.release }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "v${{ steps.ver.outputs.version }}" --repo "${{ github.repository }}" --draft=false --latest
