@@ -211,3 +211,5 @@ body.vault {
 .vault-chip:hover { background: #4a3d1c; }
 .lock-card { text-align: center; padding: 22px 16px; }
 .lock-ic { font-size: 40px; }
+#update-badge { background: #e8f0fe; color: #1a56c4; cursor: pointer; }
+body.dark #update-badge, body.incognito #update-badge, body.vault #update-badge { background: #1e3352; color: #8ab4f8; }

@@ -1,7 +1,7 @@
 {
   "name": "ittihad-browser",
   "productName": "Ittihad Browser",
-  "version": "1.4.0",
+  "version": "1.6.0",
   "description": "Ittihad Browser — দ্রুত, হালকা ও নিরাপদ ব্রাউজার। বিল্ট-ইন অ্যাড ব্লকার ও VPN/প্রক্সি সহ।",
   "main": "src/main.js",
   "author": "Ittihadul Ummah",
@@ -14,7 +14,8 @@
   },
   "dependencies": {
     "@ghostery/adblocker-electron": "^2.5.0",
-    "cross-fetch": "^4.0.0"
+    "cross-fetch": "^4.0.0",
+    "electron-updater": "^6.3.9"
   },
   "devDependencies": {
     "electron": "^45.0.0",
@@ -64,7 +65,8 @@
       "installerHeaderIcon": "assets/icon.ico",
       "createStartMenuShortcut": true,
       "artifactName": "Ittihad-Browser-Setup-${version}.exe",
-      "runAfterFinish": true
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false
     },
     "mac": {
       "category": "public.app-category.productivity"
@@ -77,6 +79,14 @@
       ]
     },
     "compression": "maximum",
-    "afterPack": "build/afterPack.js"
+    "afterPack": "build/afterPack.js",
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "ettihadulummah-design",
+        "repo": "ittihad-browser",
+        "releaseType": "release"
+      }
+    ]
   }
 }

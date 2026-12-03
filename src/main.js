@@ -12,6 +12,7 @@ const { pathToFileURL } = require('url');
 const { Store } = require('./store');
 const { Sync } = require('./sync');
 const { Guard } = require('./guard');
+const { Backup, slimCookies, importCookies } = require('./backup');
 const crypto = require('crypto');
 
 const store = new Store();   // রেডি হওয়ার আগেই লোড — যাতে স্টার্টআপ সুইচ সেট করা যায়
@@ -486,6 +487,91 @@ function scheduleSessionSave() { clearTimeout(sessionTimer); sessionTimer = setT
 // সাইটভিত্তিক অনুমতির স্মৃতি (সাইট-তথ্য প্যানেল থেকে রিসেট করা যায়)
 const permMemory = new WeakMap();
 
+// ---------- আপডেট (স্বয়ংক্রিয় ও ফাইল থেকে) ----------
+// ব্যবহারকারীর ডেটা (পাসওয়ার্ড, বুকমার্ক, হিস্টোরি, সেটিংস) থাকে AppData\Roaming\Ittihad Browser-এ —
+// .exe বদলালে বা নতুন ভার্সন ইনস্টল করলে এগুলো অক্ষত থাকে।
+let updater = null;
+const updateState = { status: 'idle', version: '', progress: 0, error: '', checkedAt: 0 };
+function pushUpdateState() { broadcast(); }
+
+function prepareForUpdate() {
+  try { clearTimeout(sessionTimer); saveSession(); } catch (_) {}
+  try { if (guard.key) guard.saveVault(); } catch (_) {}
+  store.flush();
+  quitSynced = true;          // আপডেটের সময় সিঙ্কের জন্য অপেক্ষা নয়
+}
+
+function setupUpdater() {
+  if (!app.isPackaged) return;
+  try { updater = require('electron-updater').autoUpdater; } catch (e) { console.error('updater', e.message); return; }
+  updater.autoDownload = true;
+  updater.autoInstallOnAppQuit = true;        // ব্রাউজার বন্ধ করলে নিজে থেকেই ইনস্টল
+  updater.allowDowngrade = false;
+  updater.on('checking-for-update', () => { updateState.status = 'checking'; updateState.error = ''; pushUpdateState(); });
+  updater.on('update-not-available', () => { updateState.status = 'latest'; updateState.checkedAt = Date.now(); pushUpdateState(); });
+  updater.on('update-available', (info) => {
+    updateState.status = 'downloading'; updateState.version = info.version; updateState.progress = 0; pushUpdateState();
+    const w = focusedWin(); if (w) w.toast(`নতুন ভার্সন ${info.version} পাওয়া গেছে — ব্যাকগ্রাউন্ডে ডাউনলোড হচ্ছে`, null, '⬆');
+  });
+  updater.on('download-progress', (p) => { updateState.progress = Math.round(p.percent || 0); pushUpdateState(); });
+  updater.on('update-downloaded', (info) => {
+    updateState.status = 'ready'; updateState.version = info.version; updateState.checkedAt = Date.now(); pushUpdateState();
+    const w = focusedWin(); if (w) w.toast(`ভার্সন ${info.version} প্রস্তুত — রিস্টার্টে আপডেট হবে`, { label: 'এখনই রিস্টার্ট', run: () => installUpdateNow() }, '⬆');
+  });
+  updater.on('error', (e) => { updateState.status = 'error'; updateState.error = String((e && e.message) || e).slice(0, 200); pushUpdateState(); });
+  setTimeout(() => updater.checkForUpdates().catch(() => {}), 30000);
+  setInterval(() => updater.checkForUpdates().catch(() => {}), 4 * 3600 * 1000);
+}
+
+function installUpdateNow() {
+  if (!updater || updateState.status !== 'ready') return;
+  prepareForUpdate();
+  quitting = true;
+  setImmediate(() => updater.quitAndInstall(true, true));   // নীরবে ইনস্টল করে আবার চালু
+}
+
+function versionNewer(a, b) {
+  const pa = String(a).split('.').map(Number), pb = String(b).split('.').map(Number);
+  for (let i = 0; i < 3; i++) { if ((pa[i] || 0) > (pb[i] || 0)) return true; if ((pa[i] || 0) < (pb[i] || 0)) return false; }
+  return false;
+}
+
+// নতুন Setup .exe ফাইল দিয়ে আপডেট (ইন্টারনেট ছাড়াও)
+async function updateFromFile(w) {
+  const r = await dialog.showOpenDialog(w.win, {
+    title: 'নতুন ভার্সনের Ittihad-Browser-Setup ফাইল নির্বাচন করুন',
+    defaultPath: app.getPath('downloads'),
+    filters: [{ name: 'Ittihad Browser Setup', extensions: ['exe'] }], properties: ['openFile']
+  });
+  if (r.canceled || !r.filePaths[0]) return null;
+  const file = r.filePaths[0];
+  const m = /Ittihad[-_ ]?Browser[-_ ]?Setup[-_ ]?(\d+\.\d+\.\d+)\.exe$/i.exec(path.basename(file));
+  if (!m) { await dialog.showMessageBox(w.win, { type: 'error', message: 'এটি Ittihad Browser-এর আপডেট ফাইল নয়', detail: 'ফাইলের নাম হওয়া উচিত যেমন: Ittihad-Browser-Setup-1.5.0.exe' }); return null; }
+  const ver = m[1];
+  if (!versionNewer(ver, app.getVersion())) {
+    const c = await dialog.showMessageBox(w.win, { type: 'warning', buttons: ['তবুও ইনস্টল করুন', 'বাতিল'], defaultId: 1, cancelId: 1, message: `এই ফাইলটি ভার্সন ${ver}`, detail: `আপনার ব্রাউজার এখন ভার্সন ${app.getVersion()} — ফাইলটি নতুন নয়।` });
+    if (c.response !== 0) return null;
+  }
+  const c = await dialog.showMessageBox(w.win, {
+    type: 'question', buttons: ['আপডেট করুন', 'বাতিল'], defaultId: 0, cancelId: 1, noLink: true,
+    message: `Ittihad Browser ${ver}-এ আপডেট করবেন?`,
+    detail: 'ব্রাউজার কিছুক্ষণের জন্য বন্ধ হয়ে নতুন ভার্সন ইনস্টল হবে, তারপর নিজে থেকে আবার খুলবে।\nআপনার পাসওয়ার্ড, বুকমার্ক, হিস্টোরি, সেটিংস ও খোলা ট্যাব অক্ষত থাকবে।'
+  });
+  if (c.response !== 0) return null;
+  prepareForUpdate();
+  const { spawn } = require('child_process');
+  try {
+    const child = spawn(file, ['/S', '--updated', '--force-run'], { detached: true, stdio: 'ignore', windowsHide: false });
+    child.unref();
+  } catch (e) {
+    await dialog.showMessageBox(w.win, { type: 'error', message: 'আপডেট চালু করা যায়নি', detail: e.message });
+    return null;
+  }
+  quitting = true;
+  setTimeout(() => app.exit(0), 400);
+  return true;
+}
+
 // ---------- মাস্টার পাসওয়ার্ড ডায়ালগ ----------
 const lockDialogs = new Map();
 function askMaster(parent, opts) {
@@ -548,17 +634,32 @@ async function openVaultWindow(parent, url) {
   const ok = await ensureMaster(parent, { vault: true, title: '🔒 সুরক্ষিত উইন্ডো খুলুন', message: 'এই উইন্ডোর লগইন, হিস্টোরি, বুকমার্ক ও পাসওয়ার্ড মাস্টার পাসওয়ার্ড দিয়ে সুরক্ষিত। পাসওয়ার্ড ছাড়া কেউ দেখতে পারবে না।' });
   if (!ok) return null;
   lastVaultActivity = Date.now();
+  // অন্য কম্পিউটার থেকে ফেরত আনা ভল্ট হলে লগইনগুলোও ফিরিয়ে আনা
+  try {
+    const vs = session.fromPartition(VAULT_PARTITION);
+    if (guard.vault && guard.vault.cookies && guard.vault.cookies.length && !(await vs.cookies.get({})).length) await importCookies(vs, guard.vault.cookies);
+  } catch (_) {}
   return new Win({ vault: true, url });
 }
 
 function lockVault() {
   clearTimeout(vaultSaveTimer);
+  const vs = session.fromPartition(VAULT_PARTITION);
   for (const w of vaultWindows()) { try { w.win.close(); } catch (_) {} }
-  try { session.fromPartition(VAULT_PARTITION).flushStorageData(); } catch (_) {}
-  for (let i = downloads.length - 1; i >= 0; i--) if (downloads[i].mode === 'vault' && downloads[i].state !== 'progressing') downloads.splice(i, 1);
-  guard.lockVault();
-  broadcast();
+  const finish = () => {
+    try { vs.flushStorageData(); } catch (_) {}
+    for (let i = downloads.length - 1; i >= 0; i--) if (downloads[i].mode === 'vault' && downloads[i].state !== 'progressing') downloads.splice(i, 1);
+    guard.lockVault();
+    broadcast();
+  };
+  // লক করার আগে সুরক্ষিত উইন্ডোর লগইন (কুকি) ভল্টে তুলে রাখা — ব্যাকআপে এনক্রিপ্টেড অবস্থায় যায়
+  if (guard.vault) vs.cookies.get({}).then((c) => { if (guard.vault) guard.vault.cookies = slimCookies(c); }).catch(() => {}).finally(finish);
+  else finish();
 }
+setInterval(() => {
+  if (!guard.vault || !vaultWindows().length) return;
+  session.fromPartition(VAULT_PARTITION).cookies.get({}).then((c) => { if (guard.vault) { guard.vault.cookies = slimCookies(c); saveVaultSoon(); } }).catch(() => {});
+}, 5 * 60 * 1000);
 
 async function resetVaultAll() {
   for (const w of vaultWindows()) { try { w.win.destroy(); } catch (_) {} }
@@ -577,6 +678,30 @@ setInterval(() => {
 
 // ---------- সিঙ্ক ----------
 const sync = new Sync(store, vault, () => broadcast());
+const backup = new Backup({ store, vault, guard, sync, defaultSession: null, appVersion: app.getVersion() });
+
+async function restoreBackup(w, file) {
+  const list = backup.list(); const meta = list.find((x) => x.file === file);
+  if (!meta) return { ok: false, error: 'ব্যাকআপ পাওয়া যায়নি' };
+  const when = new Date(meta.time).toLocaleString('bn-BD');
+  const c = await dialog.showMessageBox(w.win, {
+    type: 'question', buttons: ['ফেরত আনুন', 'বাতিল'], defaultId: 0, cancelId: 1, noLink: true,
+    title: 'ব্যাকআপ থেকে ফেরত আনা',
+    message: `${meta.deviceName}-এর ${when}-এর ব্যাকআপ থেকে ডেটা আনবেন?`,
+    detail: `পাসওয়ার্ড ${meta.counts.passwords}টি · বুকমার্ক ${meta.counts.bookmarks}টি · হিস্টোরি ${meta.counts.history}টি · সাইটের লগইন ${meta.counts.cookies}টি\n\nএই কম্পিউটারের বর্তমান ডেটা মুছবে না — দুটো মিলিয়ে নেওয়া হবে। শেষে ব্রাউজার একবার রিস্টার্ট হবে।`
+  });
+  if (c.response !== 0) return null;
+  const r = await backup.restore(file, { vaultLocked: !vaultWindows().length });
+  if (!r.ok) { await dialog.showMessageBox(w.win, { type: 'error', message: 'ফেরত আনা যায়নি', detail: r.error }); return r; }
+  await dialog.showMessageBox(w.win, {
+    type: 'info', message: 'ফেরত আনা সম্পন্ন ✓',
+    detail: `নতুন/হালনাগাদ পাসওয়ার্ড ${r.passwords}টি · বুকমার্ক ${r.bookmarks}টি · হিস্টোরি ${r.history}টি · অটোফিল ${r.form}টি · সাইটের লগইন ${r.cookies}টি` + (r.vault ? `\n${r.vault}` : '') + '\n\nএখন ব্রাউজার রিস্টার্ট হবে।'
+  });
+  try { clearTimeout(sessionTimer); } catch (_) {}
+  quitting = true; store.flush();
+  app.relaunch(); app.exit(0);
+  return r;
+}
 let syncTimer = null;
 function scheduleSync(delay = 20000) {
   if (!store.get('sync').enabled) return;
@@ -1381,6 +1506,7 @@ class Win {
     return {
       incognito: this.incognito,
       vault: this.vault,
+      updateReady: updateState.status === 'ready' ? updateState.version : '',
       activeId: this.activeId,
       tabs: this.order.map((id) => {
         const x = this.tabs.get(id);
@@ -1439,6 +1565,7 @@ class Win {
       { type: 'separator' },
       { label: nativeTheme.shouldUseDarkColors ? 'লাইট মোড' : 'ডার্ক মোড', click: () => { const s = store.get('settings'); s.theme = nativeTheme.shouldUseDarkColors ? 'light' : 'dark'; nativeTheme.themeSource = s.theme; store.save(); broadcast(); } },
       { label: 'Chrome থেকে বুকমার্ক ও হিস্টোরি আনুন', click: () => this.ui.send('panel', 'settings') },
+      ...(updateState.status === 'ready' ? [{ label: `⬆ আপডেট করুন (ভার্সন ${updateState.version}) — রিস্টার্ট`, click: () => installUpdateNow() }] : []),
       { label: 'সেটিংস', click: () => this.ui.send('panel', 'settings') },
       { label: 'পেজ সেভ করুন…', accelerator: 'CmdOrCtrl+S', click: () => this.savePage() },
       { label: 'স্ক্রিনশট নিন', accelerator: 'CmdOrCtrl+Shift+S', click: () => this.screenshot() },
@@ -1803,14 +1930,29 @@ ipcMain.handle('do', async (e, action, arg) => {
     }
     case 'sync-enable': {
       const c = store.get('sync'); c.enabled = !!arg; store.save();
-      if (c.enabled) return sync.run().then((r) => { broadcast(); return r; });
-      return { ok: true };
+      if (!c.enabled) return { ok: true };
+      const fresh = backup.isFresh();
+      const r = await sync.run(); broadcast();
+      // নতুন কম্পিউটার: অন্য কম্পিউটারের ব্যাকআপ থাকলে সব ফেরত আনার প্রস্তাব
+      if (fresh) { const other = backup.list().find((x) => !x.mine); if (other) r.offerRestore = other; }
+      backup.run().catch(() => {});
+      return r;
     }
+    case 'backup-status': { const b = backup.cfg(); return { enabled: b.enabled, last: b.last, lastError: b.lastError, ready: backup.ready(), busy: backup.busy }; }
+    case 'backup-enable': backup.cfg().enabled = !!arg; store.save(); if (arg) backup.run().catch(() => {}); return true;
+    case 'backup-now': return backup.run(true);
+    case 'backup-list': return backup.list();
+    case 'backup-restore': return restoreBackup(w, arg);
     case 'sync-now': { const r = await sync.run(); broadcast(); return r; }
 
     case 'update-threats': { const n = await loadThreats(true); return n; }
     case 'threat-count': return threatHosts.size;
     case 'relaunch': store.flush(); app.relaunch(); app.exit(0); return true;
+    case 'update-status': return { ...updateState, current: app.getVersion(), packaged: app.isPackaged, auto: !!updater, dataPath: app.getPath('userData') };
+    case 'update-check': if (updater) { updater.checkForUpdates().catch(() => {}); return true; } return false;
+    case 'update-install': installUpdateNow(); return true;
+    case 'update-from-file': return updateFromFile(w);
+    case 'open-data-folder': shell.openPath(app.getPath('userData')); return true;
     case 'set-default-browser': {
       app.setAsDefaultProtocolClient('http'); app.setAsDefaultProtocolClient('https');
       return true;
@@ -1983,6 +2125,10 @@ app.whenReady().then(() => {
   else new Win();
   loadBlocker().then(() => broadcast());
   loadThreats().catch(() => {});
+  setupUpdater();
+  backup.defaultSession = session.defaultSession;
+  setTimeout(() => backup.run().catch(() => {}), 90 * 1000);            // চালুর দেড় মিনিট পর (দিনে একবার)
+  setInterval(() => backup.run().catch(() => {}), 60 * 60 * 1000);     // প্রতি ঘণ্টায় দেখে — ২৪ ঘণ্টা পার হলে ব্যাকআপ
   setTimeout(() => sync.run().then(() => broadcast()).catch(() => {}), 8000);
   setInterval(() => sync.run().then(() => broadcast()).catch(() => {}), 3 * 60 * 1000);
   setInterval(() => loadThreats().catch(() => {}), 6 * 3600 * 1000);

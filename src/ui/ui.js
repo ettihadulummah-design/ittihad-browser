@@ -125,6 +125,8 @@ function renderToolbar() {
   $('vpn').title = S.vpn.connected ? 'VPN সংযুক্ত: ' + S.vpn.server : 'VPN সংযুক্ত নয়';
   $('incog-badge').hidden = !S.incognito;
   $('vault-badge').hidden = !S.vault;
+  $('update-badge').hidden = !S.updateReady;
+  $('update-badge').title = S.updateReady ? `ভার্সন ${S.updateReady} প্রস্তুত — ক্লিক করলে রিস্টার্ট হয়ে আপডেট হবে` : '';
   document.body.classList.toggle('nobm', !S.showBookmarksBar);
   document.body.classList.toggle('dark', S.dark);
   $('theme').innerHTML = svg(S.dark ? 'sun' : 'moon');
@@ -172,6 +174,7 @@ $('vpn').onclick = () => togglePanel('vpn');
 $('dl').onclick = () => togglePanel('downloads');
 $('incog-badge').onclick = () => {};
 $('vault-badge').onclick = () => api.cmd('vault-lock');
+$('update-badge').onclick = () => api.do('update-install');
 $('theme').onclick = () => api.cmd('toggle-theme');
 $('titlebar').addEventListener('dblclick', (e) => { if (e.target.classList.contains('drag-fill')) api.cmd('win-max'); });
 
@@ -547,6 +550,7 @@ const PANELS = {
         toggleRow('ওয়েবসাইটগুলোও ডার্ক করুন', 'যেসব সাইটে ডার্ক মোড নেই সেগুলোও ডার্ক দেখাবে (রিস্টার্ট লাগবে)', 'forceDarkPages', s.forceDarkPages),
         h('button', { class: 'link', onclick: () => api.do('relaunch') }, 'এখনই ব্রাউজার রিস্টার্ট করুন')
       ),
+      await updateCard(),
       h('div', { class: 'card' },
         h('h3', {}, '🔒 সুরক্ষিত উইন্ডো'),
         h('div', { class: 'muted', style: 'margin-bottom:8px' }, 'ইনকগনিটোর মতো আলাদা উইন্ডো, কিন্তু লগইন ও তথ্য মনে রাখে — আর মাস্টার পাসওয়ার্ড ছাড়া কেউ খুলতে পারে না। এর হিস্টোরি, বুকমার্ক ও পাসওয়ার্ড এনক্রিপ্ট করে আলাদা রাখা হয়। শর্টকাট: Ctrl+Shift+L'),
@@ -558,7 +562,7 @@ const PANELS = {
       ),
       await syncCard(),
       h('div', { class: 'card' },
-        h('h3', {}, 'Chrome থেকে আনুন ও ব্যাকআপ'),
+        h('h3', {}, 'Chrome থেকে আনুন ও ফাইলে এক্সপোর্ট'),
         h('div', { class: 'muted', style: 'margin-bottom:8px' }, 'এই কম্পিউটারের Chrome, Edge ও Brave-এর বুকমার্ক ও হিস্টোরি এক ক্লিকে চলে আসবে।'),
         h('button', { class: 'btn', onclick: async (e) => {
           e.target.disabled = true; e.target.textContent = 'আনা হচ্ছে…';
@@ -570,9 +574,9 @@ const PANELS = {
         h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;margin-top:10px' },
           h('button', { class: 'btn ghost', onclick: async () => { const r = await api.do('import-html'); if (r) alert(`${bn(r.bookmarks)}টি নতুন বুকমার্ক যোগ হয়েছে`); } }, 'বুকমার্ক HTML আনুন'),
           h('button', { class: 'btn ghost', onclick: async () => { const r = await api.do('export-html'); if (r) alert('সেভ হয়েছে: ' + r.path); } }, 'বুকমার্ক এক্সপোর্ট'),
-          h('button', { class: 'btn ghost', onclick: async () => { const r = await api.do('export-backup'); if (r) alert('ব্যাকআপ সেভ হয়েছে: ' + r.path); } }, 'পুরো ব্যাকআপ নিন'),
-          h('button', { class: 'btn ghost', onclick: async () => { const r = await api.do('import-backup'); if (r) alert(r.error || `ব্যাকআপ ফেরত আনা হয়েছে (${bn(r.bookmarks)}টি নতুন বুকমার্ক)`); } }, 'ব্যাকআপ ফেরত আনুন')),
-        h('div', { class: 'muted', style: 'margin-top:8px' }, 'অন্য কম্পিউটারে নিতে: এখানে "পুরো ব্যাকআপ নিন" → ফাইলটি পেনড্রাইভ/Drive-এ রাখুন → ওই কম্পিউটারে "ব্যাকআপ ফেরত আনুন"।')
+          h('button', { class: 'btn ghost', onclick: async () => { const r = await api.do('export-backup'); if (r) alert('ব্যাকআপ সেভ হয়েছে: ' + r.path); } }, 'সব ডেটা ফাইলে এক্সপোর্ট'),
+          h('button', { class: 'btn ghost', onclick: async () => { const r = await api.do('import-backup'); if (r) alert(r.error || `ব্যাকআপ ফেরত আনা হয়েছে (${bn(r.bookmarks)}টি নতুন বুকমার্ক)`); } }, 'এক্সপোর্ট ফাইল থেকে আনুন')),
+        h('div', { class: 'muted', style: 'margin-top:8px' }, 'Drive ছাড়া হাতে নিতে চাইলে: "সব ডেটা ফাইলে এক্সপোর্ট" → পেনড্রাইভে নিন → অন্য কম্পিউটারে "এক্সপোর্ট ফাইল থেকে আনুন"। (পাসওয়ার্ড এতে থাকে না — সেগুলোর জন্য ওপরের Drive ব্যাকআপ ব্যবহার করুন।)')
       ),
       h('div', { class: 'card' },
         h('h3', {}, 'পারফরম্যান্স'),
@@ -593,13 +597,37 @@ const PANELS = {
   }
 };
 
+async function updateCard() {
+  const u = await api.do('update-status');
+  const msg = {
+    idle: 'স্বয়ংক্রিয় আপডেট চালু আছে',
+    checking: 'নতুন ভার্সন খোঁজা হচ্ছে…',
+    latest: '✓ আপনি সর্বশেষ ভার্সন ব্যবহার করছেন',
+    downloading: `নতুন ভার্সন ${u.version} ডাউনলোড হচ্ছে… ${bn(u.progress)}%`,
+    ready: `✓ ভার্সন ${u.version} প্রস্তুত — রিস্টার্ট করলেই আপডেট হবে`,
+    error: 'আপডেট খোঁজা যায়নি' + (u.error ? ` (${u.error.slice(0, 80)})` : '')
+  }[u.status] || '';
+  if (u.status === 'downloading' || u.status === 'checking') setTimeout(() => { if (panel === 'settings') renderPanel(); }, 2000);
+  return h('div', { class: 'card' },
+    h('h3', {}, '⬆ আপডেট'),
+    h('div', {}, `বর্তমান ভার্সন: ${u.current}`),
+    h('div', { class: 'muted', style: 'margin:4px 0 10px' }, u.packaged ? msg : 'ডেভেলপার মোডে স্বয়ংক্রিয় আপডেট বন্ধ'),
+    h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap' },
+      u.status === 'ready'
+        ? h('button', { class: 'btn', onclick: () => api.do('update-install') }, 'এখনই রিস্টার্ট করে আপডেট')
+        : h('button', { class: 'btn ghost', disabled: !u.auto, onclick: async () => { await api.do('update-check'); setTimeout(renderPanel, 600); } }, 'আপডেট খুঁজুন'),
+      h('button', { class: 'btn ghost', onclick: () => api.do('update-from-file') }, 'ফাইল থেকে আপডেট…')),
+    h('div', { class: 'muted', style: 'margin-top:10px' }, 'আপডেটে আপনার পাসওয়ার্ড, বুকমার্ক, হিস্টোরি, সেটিংস ও সুরক্ষিত উইন্ডোর ডেটা অক্ষত থাকে — এগুলো ব্রাউজারের ফাইলে নয়, আলাদা ডেটা-ফোল্ডারে থাকে।'),
+    h('button', { class: 'link', onclick: () => api.do('open-data-folder') }, 'ডেটা-ফোল্ডার দেখুন'));
+}
+
 async function syncCard() {
   const st = await api.do('sync-status');
   const passInput = h('input', { class: 'field', type: 'password', placeholder: st.hasPass ? '•••••••• (সেট করা আছে — বদলাতে নতুন লিখুন)' : 'সিঙ্ক পাসওয়ার্ড (কমপক্ষে ৮ অক্ষর)' });
   const status = h('div', { class: 'muted', style: 'margin-top:8px' },
     st.enabled ? (st.lastError ? '⚠ ' + st.lastError : st.lastSync ? `✓ সর্বশেষ সিঙ্ক: ${new Date(st.lastSync).toLocaleString('bn-BD')} · ${bn(st.devices)}টি কম্পিউটার যুক্ত` : 'সিঙ্ক হচ্ছে…') : 'সিঙ্ক বন্ধ আছে');
   return h('div', { class: 'card' },
-    h('h3', {}, '🔄 Ittihad Sync (Google Drive দিয়ে)'),
+    h('h3', {}, '🔄 Ittihad Sync ও দৈনিক ব্যাকআপ (Google Drive)'),
     h('div', { class: 'muted', style: 'margin-bottom:8px' }, 'বুকমার্ক, পাসওয়ার্ড, হিস্টোরি, ফর্মের লেখা ও সেটিংস আপনার সব কম্পিউটারে একই থাকবে। ডেটা আপনার সিঙ্ক পাসওয়ার্ড দিয়ে এনক্রিপ্ট হয়ে Drive-এ থাকে — Google-ও পড়তে পারে না।'),
     h('label', { class: 'lbl' }, '১. সিঙ্ক ফোল্ডার (Google Drive for Desktop-এর ফোল্ডার)'),
     h('div', { style: 'display:flex;gap:6px;align-items:center' },
@@ -612,10 +640,42 @@ async function syncCard() {
       h('div', { class: 'grow' }, h('div', {}, '৩. সিঙ্ক চালু করুন')),
       h('input', { type: 'checkbox', class: 'toggle', checked: st.enabled, onchange: async (e) => {
         if (e.target.checked && (!st.folder || !st.hasPass)) { alert('আগে ফোল্ডার বাছাই করুন ও সিঙ্ক পাসওয়ার্ড সেভ করুন'); e.target.checked = false; return; }
-        const r = await api.do('sync-enable', e.target.checked); if (r && r.error) alert(r.error); renderPanel();
+        const r = await api.do('sync-enable', e.target.checked); if (r && r.error) alert(r.error);
+        if (r && r.offerRestore) { await api.do('backup-restore', r.offerRestore.file); }
+        renderPanel();
       } })),
     status,
-    st.enabled ? h('button', { class: 'link', onclick: async (e) => { e.target.textContent = 'সিঙ্ক হচ্ছে…'; const r = await api.do('sync-now'); if (r.error) alert(r.error); renderPanel(); } }, 'এখনই সিঙ্ক করুন') : null
+    st.enabled ? h('button', { class: 'link', onclick: async (e) => { e.target.textContent = 'সিঙ্ক হচ্ছে…'; const r = await api.do('sync-now'); if (r.error) alert(r.error); renderPanel(); } }, 'এখনই সিঙ্ক করুন') : null,
+    await backupSection(st)
+  );
+}
+
+async function backupSection(st) {
+  const b = await api.do('backup-status');
+  const listBox = h('div');
+  const status = b.lastError ? '⚠ ' + b.lastError
+    : b.last ? `✓ সর্বশেষ ব্যাকআপ: ${new Date(b.last).toLocaleString('bn-BD')}` : 'এখনো কোনো ব্যাকআপ নেওয়া হয়নি';
+  return h('div', { style: 'border-top:1px solid var(--line);margin-top:12px;padding-top:10px' },
+    h('div', { class: 'row' },
+      h('div', { class: 'grow' }, h('div', {}, '💾 দৈনিক স্বয়ংক্রিয় ব্যাকআপ'), h('div', { class: 'muted' }, 'পাসওয়ার্ড, অটোফিল, বুকমার্ক, হিস্টোরি, সেটিংস, সাইটের লগইন ও সুরক্ষিত উইন্ডো — দিনে একবার, ১৪ দিনের কপি থাকে')),
+      h('input', { type: 'checkbox', class: 'toggle', checked: b.enabled, onchange: async (e) => { await api.do('backup-enable', e.target.checked); renderPanel(); } })),
+    h('div', { class: 'muted', style: 'margin:4px 0 8px' }, b.ready ? status : 'ব্যাকআপের জন্য ওপরের সিঙ্ক ফোল্ডার ও সিঙ্ক পাসওয়ার্ড সেট করুন'),
+    h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap' },
+      h('button', { class: 'btn ghost', disabled: !b.ready, onclick: async (e) => { e.target.disabled = true; e.target.textContent = 'ব্যাকআপ হচ্ছে…'; const r = await api.do('backup-now'); if (!r.ok) alert(r.error); renderPanel(); } }, 'এখনই ব্যাকআপ নিন'),
+      h('button', { class: 'btn ghost', disabled: !b.ready, onclick: async () => {
+        const list = await api.do('backup-list');
+        listBox.textContent = '';
+        if (!list.length) { listBox.append(h('div', { class: 'muted', style: 'margin-top:8px' }, 'এই ফোল্ডারে কোনো ব্যাকআপ পাওয়া যায়নি')); return; }
+        listBox.append(h('div', { class: 'lbl' }, 'কোন ব্যাকআপ থেকে ফেরত আনবেন?'));
+        for (const x of list.slice(0, 20)) {
+          listBox.append(h('div', { class: 'list-item', onclick: () => api.do('backup-restore', x.file) },
+            h('div', { class: 'grow' },
+              h('div', { class: 't' }, `${new Date(x.time).toLocaleString('bn-BD')} · ${x.deviceName}${x.mine ? ' (এই কম্পিউটার)' : ''}`),
+              h('div', { class: 'u' }, `পাসওয়ার্ড ${bn(x.counts.passwords)} · বুকমার্ক ${bn(x.counts.bookmarks)} · হিস্টোরি ${bn(x.counts.history)} · লগইন ${bn(x.counts.cookies)}`)),
+            h('span', { class: 'link' }, 'ফেরত আনুন')));
+        }
+      } }, 'ব্যাকআপ থেকে ফেরত আনুন')),
+    listBox
   );
 }
 
