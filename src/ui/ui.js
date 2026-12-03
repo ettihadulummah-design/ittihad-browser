@@ -6,6 +6,7 @@ const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 document.body.classList.add(params.get('platform') === 'darwin' ? 'darwin' : params.get('platform') === 'win32' ? 'win' : 'linux');
 if (params.get('incognito') === '1') document.body.classList.add('incognito');
+if (params.get('vault') === '1') document.body.classList.add('vault');
 
 // ---------- আইকন ----------
 const P = {
@@ -123,11 +124,12 @@ function renderToolbar() {
   $('vpn').classList.toggle('on', S.vpn.connected);
   $('vpn').title = S.vpn.connected ? 'VPN সংযুক্ত: ' + S.vpn.server : 'VPN সংযুক্ত নয়';
   $('incog-badge').hidden = !S.incognito;
+  $('vault-badge').hidden = !S.vault;
   document.body.classList.toggle('nobm', !S.showBookmarksBar);
   document.body.classList.toggle('dark', S.dark);
   $('theme').innerHTML = svg(S.dark ? 'sun' : 'moon');
   $('theme').title = S.dark ? 'লাইট মোডে যান' : 'ডার্ক মোডে যান';
-  $('theme').hidden = S.incognito;
+  $('theme').hidden = S.incognito || S.vault;
   if (S.dangerous) { si.innerHTML = svg('warn'); si.className = 'insecure'; si.title = 'বিপজ্জনক সাইট!'; }
 }
 
@@ -169,6 +171,7 @@ $('shield').onclick = () => togglePanel('shield');
 $('vpn').onclick = () => togglePanel('vpn');
 $('dl').onclick = () => togglePanel('downloads');
 $('incog-badge').onclick = () => {};
+$('vault-badge').onclick = () => api.cmd('vault-lock');
 $('theme').onclick = () => api.cmd('toggle-theme');
 $('titlebar').addEventListener('dblclick', (e) => { if (e.target.classList.contains('drag-fill')) api.cmd('win-max'); });
 
@@ -224,6 +227,10 @@ findInput.addEventListener('keydown', (e) => {
 $('find-next').onclick = () => api.cmd('find', { text: findInput.value, next: true, forward: true });
 $('find-prev').onclick = () => api.cmd('find', { text: findInput.value, next: true, forward: false });
 $('find-close').onclick = closeFind;
+api.on('find-step', (dir) => {
+  if ($('findbar').hidden || !findInput.value) { openFind(); return; }
+  api.cmd('find', { text: findInput.value, next: true, forward: dir > 0 });
+});
 api.on('find-result', (r) => { $('find-count').textContent = `${bn(r.active)}/${bn(r.total)}`; });
 
 // ---------- ডাউনলোড ব্যাজ ----------
@@ -401,14 +408,34 @@ const PANELS = {
 
   async passwords() {
     const s = await api.get('settings');
-    const list = await api.do('passwords-list');
-    const never = await api.do('never-save-list');
+    const res = await api.do('passwords-list');
     const formCount = await api.do('form-history-count');
+    const ms = await api.do('master-status');
+    const toggles = h('div', { class: 'card' },
+      toggleRow('পাসওয়ার্ড সেভ করার প্রস্তাব দিন', 'লগইনের পর জিজ্ঞেস করবে; পরের বার নিজে থেকে পূরণ হবে', 'savePasswords', s.savePasswords),
+      toggleRow('ফর্মের আগের লেখা পরামর্শ দিন', `সর্বশেষ ৫টি লেখা দেখাবে (${bn(formCount)}টি সংরক্ষিত)`, 'autofillForms', s.autofillForms),
+      h('button', { class: 'link', onclick: async () => { if (confirm('ফর্মের সব সংরক্ষিত লেখা মুছে ফেলবেন?')) { await api.do('form-history-clear'); renderPanel(); } } }, 'ফর্মের সংরক্ষিত লেখা মুছুন'));
+
+    // ---- লক অবস্থা ----
+    if (res.locked) {
+      return h('div', {},
+        h('div', { class: 'card lock-card' },
+          h('div', { class: 'lock-ic' }, '🔒'),
+          h('h3', {}, res.vault ? 'সুরক্ষিত উইন্ডোর পাসওয়ার্ড লক করা' : 'সেভ করা পাসওয়ার্ড লক করা'),
+          h('div', { class: 'muted', style: 'margin:6px 0 12px' }, res.hasMaster
+            ? `${bn(res.count)}টি পাসওয়ার্ড সুরক্ষিত আছে। দেখতে মাস্টার পাসওয়ার্ড দিন।`
+            : `${bn(res.count)}টি পাসওয়ার্ড সেভ আছে। এগুলো সুরক্ষিত রাখতে প্রথমে একটি মাস্টার পাসওয়ার্ড তৈরি করুন।`),
+          h('button', { class: 'btn', onclick: async () => { if (await api.do('passwords-unlock')) renderPanel(); } }, res.hasMaster ? 'আনলক করুন' : 'মাস্টার পাসওয়ার্ড তৈরি করুন')),
+        toggles);
+    }
+
+    // ---- আনলক অবস্থা ----
+    const list = res.items;
     const listBox = h('div');
     const draw = (q) => {
       listBox.textContent = '';
       const items = list.filter((p) => !q || (p.origin + p.username).toLowerCase().includes(q));
-      if (!items.length) listBox.append(h('div', { class: 'muted' }, list.length ? 'কিছু পাওয়া যায়নি' : 'এখনো কোনো পাসওয়ার্ড সেভ হয়নি। কোনো সাইটে লগইন করলে সেভ করার প্রস্তাব আসবে।'));
+      if (!items.length) listBox.append(h('div', { class: 'muted' }, list.length ? 'কিছু পাওয়া যায়নি' : 'এখনো কোনো পাসওয়ার্ড সেভ হয়নি।'));
       for (const p of items) {
         const host = p.origin.replace(/^https?:\/\//, '');
         const passEl = h('div', { class: 'u', style: 'font-family:monospace' }, '••••••••');
@@ -417,31 +444,50 @@ const PANELS = {
           favImg(`${p.origin}/favicon.ico`),
           h('div', { class: 'grow' }, h('div', { class: 't' }, host), h('div', { class: 'u' }, p.username || '(ইউজারনেম নেই)'), passEl),
           h('div', { style: 'display:flex;flex-direction:column;align-items:flex-end' },
-            h('button', { class: 'link', onclick: async (e) => { shown = !shown; passEl.textContent = shown ? await api.do('password-reveal', p.id) : '••••••••'; e.target.textContent = shown ? 'লুকান' : 'দেখুন'; } }, 'দেখুন'),
-            h('button', { class: 'link', onclick: async (e) => { await api.do('password-copy', p.id); e.target.textContent = 'কপি হয়েছে ✓'; } }, 'কপি'),
+            h('button', { class: 'link', onclick: async (e) => {
+              shown = !shown;
+              if (shown) { const v = await api.do('password-reveal', p.id); if (v && v.error) { renderPanel(); return; } passEl.textContent = v; } else passEl.textContent = '••••••••';
+              e.target.textContent = shown ? 'লুকান' : 'দেখুন';
+            } }, 'দেখুন'),
+            h('button', { class: 'link', onclick: async (e) => { if (await api.do('password-copy', p.id)) e.target.textContent = 'কপি হয়েছে ✓'; else renderPanel(); } }, 'কপি'),
             h('button', { class: 'link', style: 'color:var(--danger)', onclick: async () => { if (confirm(host + '-এর পাসওয়ার্ড মুছে ফেলবেন?')) { await api.do('password-delete', p.id); renderPanel(); } } }, 'মুছুন'))
         ));
       }
     };
     draw('');
+    const left = h('span', {}, '');
+    const tick = () => { const sec = Math.max(0, res.secondsLeft - Math.round((Date.now() - t0) / 1000)); left.textContent = `${bn(Math.floor(sec / 60))}:${bn(String(sec % 60).padStart(2, '0')).padStart(2, '০')}`; if (!sec && panel === 'passwords') renderPanel(); };
+    const t0 = Date.now(); clearInterval(window.__pwTimer); window.__pwTimer = setInterval(() => { if (panel !== 'passwords') return clearInterval(window.__pwTimer); tick(); }, 1000); tick();
     return h('div', {},
-      h('div', { class: 'card' },
-        toggleRow('পাসওয়ার্ড সেভ করার প্রস্তাব দিন', 'লগইনের পর জিজ্ঞেস করবে; পরের বার নিজে থেকে পূরণ হবে', 'savePasswords', s.savePasswords),
-        toggleRow('ফর্মের আগের লেখা পরামর্শ দিন', `আগে লেখা নাম, ঠিকানা, নোট ইত্যাদি আবার দেখাবে (${bn(formCount)}টি সংরক্ষিত)`, 'autofillForms', s.autofillForms),
-        h('button', { class: 'link', onclick: async () => { if (confirm('ফর্মের সব সংরক্ষিত লেখা মুছে ফেলবেন?')) { await api.do('form-history-clear'); renderPanel(); } } }, 'ফর্মের সংরক্ষিত লেখা মুছুন')
-      ),
-      h('div', { class: 'card' },
-        h('h3', {}, 'Chrome থেকে পাসওয়ার্ড আনুন'),
-        h('div', { class: 'muted', style: 'margin-bottom:8px' }, 'Chrome-এ: Settings → Passwords (Google Password Manager) → Settings → "Export passwords" → .csv ফাইল সেভ করুন। তারপর এখানে সেই ফাইল দিন। কাজ শেষে .csv ফাইলটি মুছে ফেলবেন।'),
-        h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap' },
-          h('button', { class: 'btn', onclick: async () => { const r = await api.do('passwords-import-csv'); if (r) { alert(r.error || `${bn(r.count)}টি পাসওয়ার্ড আনা হয়েছে। এখন নিরাপত্তার জন্য ফাইলটি মুছে ফেলুন:\n${r.file}`); renderPanel(); } } }, 'CSV থেকে আনুন'),
-          h('button', { class: 'btn ghost', onclick: async () => { const r = await api.do('passwords-export-csv'); if (r) alert('সেভ হয়েছে: ' + r.path); } }, 'এক্সপোর্ট'))
-      ),
+      h('div', { class: 'card', style: 'display:flex;align-items:center;gap:10px' },
+        h('span', {}, '🔓'), h('div', { class: 'grow' }, h('div', {}, 'আনলক আছে — নিজে থেকে লক হবে ', left, ' পর')),
+        h('button', { class: 'btn ghost', onclick: async () => { await api.do('passwords-lock'); renderPanel(); } }, 'এখনই লক')),
       h('input', { class: 'field search-small', placeholder: `সেভ করা পাসওয়ার্ডে খুঁজুন (${bn(list.length)}টি)`, oninput: (e) => draw(e.target.value.toLowerCase()) }),
       listBox,
-      never.length ? h('div', { class: 'card', style: 'margin-top:12px' }, h('h3', {}, 'যেসব সাইটে কখনো সেভ হবে না'),
-        ...never.map((o) => h('div', { class: 'row' }, h('div', { class: 'grow' }, o.replace(/^https?:\/\//, '')), h('button', { class: 'link', onclick: async () => { await api.do('never-save-remove', o); renderPanel(); } }, 'সরান')))) : null
-    );
+      res.vault ? null : h('div', { class: 'card', style: 'margin-top:12px' },
+        h('h3', {}, 'Chrome থেকে পাসওয়ার্ড আনুন'),
+        h('div', { class: 'muted', style: 'margin-bottom:8px' }, 'Chrome-এ: Settings → Passwords → Settings → "Export passwords" → .csv ফাইল দিন। কাজ শেষে .csv ফাইলটি মুছে ফেলবেন।'),
+        h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap' },
+          h('button', { class: 'btn', onclick: async () => { const r = await api.do('passwords-import-csv'); if (r) { alert(r.error || `${bn(r.count)}টি পাসওয়ার্ড আনা হয়েছে। নিরাপত্তার জন্য এখন ফাইলটি মুছে ফেলুন:\n${r.file}`); renderPanel(); } } }, 'CSV থেকে আনুন'),
+          h('button', { class: 'btn ghost', onclick: async () => { const r = await api.do('passwords-export-csv'); if (r) alert(r.error || ('সেভ হয়েছে: ' + r.path)); } }, 'এক্সপোর্ট'))),
+      h('div', { class: 'card', style: 'margin-top:12px' },
+        h('button', { class: 'link', onclick: async () => { if (await api.do('master-change')) alert('মাস্টার পাসওয়ার্ড বদলানো হয়েছে'); } }, ms.set ? 'মাস্টার পাসওয়ার্ড বদলান' : 'মাস্টার পাসওয়ার্ড তৈরি করুন')),
+      toggles);
+  },
+
+  async tasks() {
+    const r = await api.do('task-list');
+    const box = h('div', {},
+      h('div', { class: 'card' }, h('div', { class: 'muted' }, 'পুরো ব্রাউজারের মোট মেমোরি'), h('div', { class: 'big', style: 'font-size:24px' }, bn(r.total) + ' MB')));
+    for (const x of r.rows) {
+      box.append(h('div', { class: 'list-item', style: 'cursor:default' },
+        h('div', { class: 'grow' }, h('div', { class: 't' }, x.title), h('div', { class: 'u' }, x.sleeping ? 'ঘুমন্ত — মেমোরি ব্যবহার করছে না' : `মেমোরি ${bn(x.mem)} MB · CPU ${bn(x.cpu)}%`)),
+        x.sleeping ? null : h('button', { class: 'link', onclick: async () => { await api.do('task-sleep', x.id); renderPanel(); } }, 'ঘুম পাড়ান'),
+        x.sleeping ? null : h('button', { class: 'link', style: 'color:var(--danger)', onclick: async () => { await api.do('task-end', x.id); setTimeout(renderPanel, 300); } }, 'বন্ধ করুন')));
+    }
+    clearTimeout(window.__taskTimer);
+    window.__taskTimer = setTimeout(() => { if (panel === 'tasks') renderPanel(); }, 3000);
+    return box;
   },
 
   async downloads() {
@@ -500,6 +546,15 @@ const PANELS = {
           ...[['light', '☀ লাইট'], ['dark', '🌙 ডার্ক'], ['system', '💻 সিস্টেম']].map(([v, t]) => h('button', { class: 'btn' + (s.theme === v ? '' : ' ghost'), onclick: async () => { await api.do('set-setting', { key: 'theme', value: v }); renderPanel(); } }, t))),
         toggleRow('ওয়েবসাইটগুলোও ডার্ক করুন', 'যেসব সাইটে ডার্ক মোড নেই সেগুলোও ডার্ক দেখাবে (রিস্টার্ট লাগবে)', 'forceDarkPages', s.forceDarkPages),
         h('button', { class: 'link', onclick: () => api.do('relaunch') }, 'এখনই ব্রাউজার রিস্টার্ট করুন')
+      ),
+      h('div', { class: 'card' },
+        h('h3', {}, '🔒 সুরক্ষিত উইন্ডো'),
+        h('div', { class: 'muted', style: 'margin-bottom:8px' }, 'ইনকগনিটোর মতো আলাদা উইন্ডো, কিন্তু লগইন ও তথ্য মনে রাখে — আর মাস্টার পাসওয়ার্ড ছাড়া কেউ খুলতে পারে না। এর হিস্টোরি, বুকমার্ক ও পাসওয়ার্ড এনক্রিপ্ট করে আলাদা রাখা হয়। শর্টকাট: Ctrl+Shift+L'),
+        h('button', { class: 'btn', onclick: () => api.do('vault-open') }, 'সুরক্ষিত উইন্ডো খুলুন'),
+        h('label', { class: 'lbl' }, 'অব্যবহৃত থাকলে নিজে থেকে লক হবে'),
+        h('select', { onchange: (e) => api.do('set-setting', { key: 'vaultAutoLock', value: Number(e.target.value) }) },
+          ...[[5, '৫ মিনিট পর'], [10, '১০ মিনিট পর'], [30, '৩০ মিনিট পর'], [60, '১ ঘণ্টা পর'], [0, 'শুধু উইন্ডো বন্ধ করলে']].map(([v, t]) => h('option', { value: v, selected: Number(s.vaultAutoLock ?? 10) === v }, t))),
+        h('button', { class: 'link', style: 'margin-top:8px', onclick: async () => { if (await api.do('master-change')) alert('মাস্টার পাসওয়ার্ড সেট হয়েছে'); } }, 'মাস্টার পাসওয়ার্ড বদলান / তৈরি করুন')
       ),
       await syncCard(),
       h('div', { class: 'card' },

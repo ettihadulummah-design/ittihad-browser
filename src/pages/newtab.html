@@ -6,6 +6,7 @@
 <style>
   :root { --accent:#0b7a4b; --bg:#ffffff; --text:#1f1f1f; --muted:#5f6368; --box:#f1f3f4; --tile:#f1f3f4; color-scheme: light dark; }
   @media (prefers-color-scheme: dark) { :root { --accent:#4cc38a; --bg:#202124; --text:#e8eaed; --muted:#9aa0a6; --box:#303134; --tile:#35363a; } }
+  body.vault { --accent:#d4a017 !important; }
   body.incognito { --bg:#202124; --text:#e8eaed; --muted:#9aa0a6; --box:#303134; --tile:#35363a; --accent:#4cc38a; }
   html,body { margin:0; height:100%; background:var(--bg); color:var(--text); font-family:"Segoe UI","Noto Sans Bengali","Hind Siliguri",system-ui,sans-serif; }
   main { display:flex; flex-direction:column; align-items:center; padding-top:13vh; }
@@ -110,6 +111,11 @@
   });
   fetch('ittihad://newtab/data.json').then((r) => r.json()).then((d) => {
     if (d.incognito) { document.body.classList.add('incognito'); document.getElementById('incog').hidden = false; }
+    if (d.vault) {
+      document.body.classList.add('incognito', 'vault');
+      const box = document.getElementById('incog'); box.hidden = false;
+      box.textContent = '🔒 আপনি সুরক্ষিত উইন্ডোতে আছেন। এখানকার লগইন, হিস্টোরি, বুকমার্ক ও পাসওয়ার্ড মাস্টার পাসওয়ার্ড দিয়ে সুরক্ষিত — সাধারণ উইন্ডো থেকে দেখা যায় না। কাজ শেষে উইন্ডো বন্ধ করুন বা লক বোতাম চাপুন।';
+    }
     renderDates(d.hijriAdjust || 0);
     if (d.showPrayer !== false) { renderPrayer(d.prayerCity); setInterval(() => { renderPrayer(d.prayerCity); renderDates(d.hijriAdjust || 0); }, 30000); }
     const box = document.getElementById('tiles');

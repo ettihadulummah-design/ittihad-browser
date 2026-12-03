@@ -1,7 +1,7 @@
 {
   "name": "ittihad-browser",
   "productName": "Ittihad Browser",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Ittihad Browser — দ্রুত, হালকা ও নিরাপদ ব্রাউজার। বিল্ট-ইন অ্যাড ব্লকার ও VPN/প্রক্সি সহ।",
   "main": "src/main.js",
   "author": "Ittihadul Ummah",
@@ -18,7 +18,8 @@
   },
   "devDependencies": {
     "electron": "^45.0.0",
-    "electron-builder": "25.1.8"
+    "electron-builder": "25.1.8",
+    "@electron/fuses": "1.8.0"
   },
   "build": {
     "appId": "com.ittihadulummah.browser",
@@ -75,6 +76,7 @@
         "deb"
       ]
     },
-    "compression": "maximum"
+    "compression": "maximum",
+    "afterPack": "build/afterPack.js"
   }
 }

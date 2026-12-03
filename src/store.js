@@ -20,6 +20,7 @@ const DEFAULTS = {
     showPrayer: true,                // নতুন ট্যাবে নামাজের সময়
     prayerCity: 'dhaka',
     hijriAdjust: 0,                  // হিজরি তারিখ সমন্বয় (−২ … +২ দিন)
+    vaultAutoLock: 10,               // সুরক্ষিত উইন্ডো কত মিনিট অব্যবহৃত থাকলে লক হবে
     showBookmarksBar: true,
     theme: 'system',                 // system | light | dark
     blockNotifications: true,

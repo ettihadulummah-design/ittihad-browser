@@ -201,3 +201,13 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 #site-icon:hover { background: var(--tab-hover); }
 .bm.dragover { outline: 1px dashed var(--accent); }
 .card h3 + div span svg, .card span > svg { width: 16px; height: 16px; }
+
+/* সুরক্ষিত উইন্ডো — আলাদা সোনালি রূপ */
+body.vault {
+  --accent: #d4a017; --accent-soft: #3a3017; --strip: #1b1912; --tab-hover: #2b281d; --surface: #26231a;
+  --omni: #1c1a13; --omni-focus: #15130e; --text: #f1e9d2; --muted: #b3a985; --line: #4a4330; color-scheme: dark;
+}
+.vault-chip { background: #3a3017; color: #f1d27a; cursor: pointer; }
+.vault-chip:hover { background: #4a3d1c; }
+.lock-card { text-align: center; padding: 22px 16px; }
+.lock-ic { font-size: 40px; }

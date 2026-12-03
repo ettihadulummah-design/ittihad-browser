@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
+<title>মাস্টার পাসওয়ার্ড</title>
+<style>
+  :root { --accent:#0b7a4b; --bg:#ffffff; --text:#1f1f1f; --muted:#5f6368; --field:#f1f3f4; --line:#dadce0; --danger:#c5221f;
+    font-family:"Segoe UI","Noto Sans Bengali","Hind Siliguri",system-ui,sans-serif; font-size:14px; }
+  body.dark { --accent:#4cc38a; --bg:#2b2c30; --text:#e8eaed; --muted:#9aa0a6; --field:#202124; --line:#45474b; --danger:#f28b82; }
+  body.vault { --accent:#d4a017; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text); user-select:none; }
+  .wrap { padding:26px 28px 22px; display:flex; flex-direction:column; height:100%; box-sizing:border-box; -webkit-app-region:drag; }
+  .head { display:flex; align-items:center; gap:14px; }
+  .head img { width:44px; height:44px; border-radius:50%; background:#fff; }
+  h1 { font-size:17px; margin:0; }
+  .msg { color:var(--muted); line-height:1.6; margin:12px 0 4px; font-size:13px; }
+  label { display:block; font-size:12px; color:var(--muted); margin:12px 0 5px; }
+  input { width:100%; box-sizing:border-box; height:40px; border:2px solid var(--line); border-radius:10px; background:var(--field); color:var(--text);
+    padding:0 12px; font:inherit; font-size:15px; outline:none; -webkit-app-region:no-drag; user-select:text; }
+  input:focus { border-color:var(--accent); }
+  .err { color:var(--danger); font-size:13px; min-height:20px; margin-top:10px; line-height:1.5; }
+  .warn { background:rgba(212,160,23,.12); border-radius:8px; padding:8px 10px; font-size:12px; color:var(--muted); margin-top:10px; line-height:1.55; }
+  .row { display:flex; gap:10px; margin-top:auto; align-items:center; -webkit-app-region:no-drag; }
+  .spacer { flex:1; }
+  button { font:inherit; border:0; border-radius:18px; padding:9px 20px; cursor:pointer; font-weight:600; }
+  .ok { background:var(--accent); color:#fff; }
+  .ok:disabled { opacity:.5; }
+  .cancel { background:transparent; color:var(--text); border:1px solid var(--line); }
+  .link { background:none; color:var(--muted); padding:0; font-weight:400; font-size:12px; text-decoration:underline; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="head"><img src="../../assets/icon.png" alt=""><h1 id="title"></h1></div>
+  <div class="msg" id="msg"></div>
+  <form id="f" autocomplete="off">
+    <div id="oldBox" hidden><label for="old">বর্তমান মাস্টার পাসওয়ার্ড</label><input id="old" type="password"></div>
+    <label for="p1" id="l1">মাস্টার পাসওয়ার্ড</label>
+    <input id="p1" type="password">
+    <div id="p2Box" hidden><label for="p2">আবার লিখুন</label><input id="p2" type="password"></div>
+    <div class="warn" id="warn" hidden>⚠ এই পাসওয়ার্ড কোথাও লিখে নিরাপদে রাখুন। ভুলে গেলে সুরক্ষিত উইন্ডোর ডেটা ও সেভ করা পাসওয়ার্ড আর ফেরত পাওয়া যাবে না — Ittihad টিমও উদ্ধার করতে পারবে না।</div>
+    <div class="err" id="err"></div>
+  </form>
+  <div class="row">
+    <button class="link" id="forgot" hidden>পাসওয়ার্ড ভুলে গেছেন?</button>
+    <span class="spacer"></span>
+    <button class="cancel" id="cancel">বাতিল</button>
+    <button class="ok" id="ok">আনলক</button>
+  </div>
+</div>
+<script src="lock.js"></script>
+</body>
+</html>

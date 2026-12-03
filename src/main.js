@@ -11,9 +11,12 @@ const fs = require('fs');
 const { pathToFileURL } = require('url');
 const { Store } = require('./store');
 const { Sync } = require('./sync');
+const { Guard } = require('./guard');
 const crypto = require('crypto');
 
 const store = new Store();   // রেডি হওয়ার আগেই লোড — যাতে স্টার্টআপ সুইচ সেট করা যায়
+const guard = new Guard(store, app.getPath('userData'));   // মাস্টার পাসওয়ার্ড ও সুরক্ষিত ভল্ট
+const VAULT_PARTITION = 'persist:ittihad-vault';
 
 // ---------- পারফরম্যান্স ও সিকিউরিটি সুইচ ----------
 app.commandLine.appendSwitch('enable-features', 'BackForwardCache,ParallelDownloading,PartitionedCookies' +
@@ -276,6 +279,7 @@ function originOf(url) {
   try { const u = new URL(url); return /^https?:$/.test(u.protocol) ? u.origin : ''; } catch (_) { return ''; }
 }
 function isIncognitoSender(wc) { return !!wc && wc.session !== session.defaultSession; }
+function isVaultSender(wc) { try { return !!wc && wc.session === session.fromPartition(VAULT_PARTITION); } catch (_) { return false; } }
 
 function findTabByWc(wc) {
   for (const w of windows.values()) for (const t of w.tabs.values()) if (t.view && t.view.webContents === wc) return { w, t };
@@ -291,6 +295,9 @@ function savePassword(origin, username, password) {
   delete store.get('tombstones').passwords[origin + '|' + username];
   store.save(); scheduleSync();
 }
+
+function findPw(w, id) { return (w && w.vault ? (guard.vault ? guard.vault.passwords : []) : store.get('passwords')).find((x) => x.id === id); }
+function pwText(w, p) { return w && w.vault ? p.password : vault.dec(p.pass); }
 
 function parseCsv(text) {
   const rows = []; let row = []; let f = ''; let q = false;
@@ -326,11 +333,15 @@ ipcMain.handle('web:form-save', (e, { key, value }) => {
 });
 ipcMain.handle('web:form-suggest', (e, key) => {
   if (!store.get('settings').autofillForms || typeof key !== 'string') return [];
-  return (store.get('formHistory')[key.slice(0, 80)] || []).slice(0, 8).map((x) => x.v);
+  // সর্বশেষ ব্যবহৃত ৫টি
+  return [...(store.get('formHistory')[key.slice(0, 80)] || [])].sort((a, b) => b.t - a.t).slice(0, 5).map((x) => x.v);
 });
 ipcMain.handle('web:cred-get', (e) => {
   const origin = originOf(e.senderFrame && e.senderFrame.url);
   if (!origin) return [];
+  if (isVaultSender(e.sender)) {
+    return guard.vault ? guard.vault.passwords.filter((p) => p.origin === origin).sort((a, b) => b.updated - a.updated).map((p) => ({ username: p.username, password: p.password })) : [];
+  }
   return store.get('passwords').filter((p) => p.origin === origin)
     .sort((a, b) => b.updated - a.updated)
     .map((p) => ({ username: p.username, password: vault.dec(p.pass) }))
@@ -340,12 +351,15 @@ const pendingAsk = new Set();
 ipcMain.handle('web:cred-submit', async (e, { username, password }) => {
   const s = store.get('settings');
   const origin = originOf(e.senderFrame && e.senderFrame.url);
-  if (!s.savePasswords || !origin || isIncognitoSender(e.sender)) return;
+  const inVault = isVaultSender(e.sender);
+  if (!s.savePasswords || !origin || (isIncognitoSender(e.sender) && !inVault)) return;
+  if (inVault && !guard.vault) return;
   if (typeof password !== 'string' || !password || password.length > 500) return;
   username = String(username || '').slice(0, 200);
   if (store.get('neverSave').includes(origin)) return;
-  const ex = store.get('passwords').find((p) => p.origin === origin && p.username === username);
-  if (ex && vault.dec(ex.pass) === password) return;
+  const ex = inVault ? guard.vault.passwords.find((p) => p.origin === origin && p.username === username)
+    : store.get('passwords').find((p) => p.origin === origin && p.username === username);
+  if (ex && (inVault ? ex.password : vault.dec(ex.pass)) === password) return;
   const key = origin + '|' + username;
   if (pendingAsk.has(key)) return;
   pendingAsk.add(key);
@@ -356,10 +370,18 @@ ipcMain.handle('web:cred-submit', async (e, { username, password }) => {
     const r = await dialog.showMessageBox(win, {
       type: 'question', title: 'পাসওয়ার্ড সেভ',
       message: ex ? `${host}-এর পাসওয়ার্ড আপডেট করবেন?` : `${host}-এর পাসওয়ার্ড সেভ করবেন?`,
-      detail: `ইউজারনেম: ${username || '(নেই)'}\nপাসওয়ার্ড এনক্রিপ্ট করে এই কম্পিউটারে রাখা হবে। পরের বার নিজে থেকেই পূরণ হবে।`,
+      detail: `ইউজারনেম: ${username || '(নেই)'}\n` + (inVault ? 'পাসওয়ার্ডটি শুধু সুরক্ষিত উইন্ডোর ভল্টে (মাস্টার পাসওয়ার্ড দিয়ে এনক্রিপ্টেড) থাকবে।' : 'পাসওয়ার্ড এনক্রিপ্ট করে এই কম্পিউটারে রাখা হবে। পরের বার নিজে থেকেই পূরণ হবে।'),
       buttons: [ex ? 'আপডেট করুন' : 'সেভ করুন', 'এখন নয়', 'এই সাইটে কখনো না'], defaultId: 0, cancelId: 1, noLink: true
     });
-    if (r.response === 0) savePassword(origin, username, password);
+    if (r.response === 0) {
+      if (inVault) {
+        if (!guard.vault) return;
+        const now = Date.now();
+        if (ex) { ex.password = password; ex.updated = now; }
+        else guard.vault.passwords.push({ id: crypto.randomBytes(6).toString('hex'), origin, username, password, created: now, updated: now });
+        saveVaultSoon();
+      } else savePassword(origin, username, password);
+    }
     if (r.response === 2) { store.get('neverSave').push(origin); store.save(); }
   } finally { pendingAsk.delete(key); }
 });
@@ -391,20 +413,21 @@ function localSuggestions(text, w) {
   const match = (s) => s && s.toLowerCase().includes(q);
   // খোলা ট্যাব
   for (const ww of windows.values()) for (const t of ww.tabs.values()) {
+    if (ww.mode !== w.mode) continue;              // অন্য ধরনের উইন্ডোর ট্যাব কখনো দেখাবে না
     if (items.filter((i) => i.type === 'tab').length >= 2) break;
     if (t.id === ww.activeId || !/^https?:/.test(t.url || '')) continue;
     if (match(t.title) || match(t.url)) push({ type: 'tab', title: t.title || prettyUrl(t.url), sub: prettyUrl(t.url), url: t.url, tabId: t.id, winId: ww.id, favicon: t.favicon || favFor(t.url) });
   }
   // বুকমার্ক
   let nb = 0;
-  for (const b of store.get('bookmarks')) {
+  for (const b of bmList(w)) {
     if (nb >= 3) break;
     if (match(b.title) || match(b.url)) { push({ type: 'bookmark', title: b.title, sub: prettyUrl(b.url), url: b.url, favicon: favFor(b.url) }); nb++; }
   }
   // হিস্টোরি — বেশি দেখা ও ঠিকানার শুরুতে মিল থাকলে আগে
   if (!w.incognito) {
     const agg = new Map();
-    for (const h of store.get('history')) {
+    for (const h of historyList(w)) {
       if (!match(h.title) && !match(h.url)) continue;
       const a = agg.get(h.url) || { url: h.url, title: h.title, n: 0, t: 0 };
       a.n++; a.t = Math.max(a.t, h.time); agg.set(h.url, a);
@@ -446,7 +469,7 @@ function saveSession() {
   if (quitting || !windows.size) return;
   const out = [];
   for (const w of windows.values()) {
-    if (w.incognito) continue;
+    if (w.private) continue;
     const tabs = []; let active = 0;
     for (const id of w.order) {
       const t = w.tabs.get(id); const u = realUrl(t.url);
@@ -462,6 +485,95 @@ function scheduleSessionSave() { clearTimeout(sessionTimer); sessionTimer = setT
 
 // সাইটভিত্তিক অনুমতির স্মৃতি (সাইট-তথ্য প্যানেল থেকে রিসেট করা যায়)
 const permMemory = new WeakMap();
+
+// ---------- মাস্টার পাসওয়ার্ড ডায়ালগ ----------
+const lockDialogs = new Map();
+function askMaster(parent, opts) {
+  return new Promise((resolve) => {
+    const heights = { verify: 340, create: 500, change: 560 };
+    const dlg = new BrowserWindow({
+      parent: parent || undefined, modal: !!parent, width: 460, height: heights[opts.mode] || 360,
+      resizable: false, minimizable: false, maximizable: false, fullscreenable: false, frame: false, show: false,
+      skipTaskbar: !!parent, title: opts.title, backgroundColor: nativeTheme.shouldUseDarkColors || opts.vault ? '#2b2c30' : '#ffffff',
+      webPreferences: { preload: path.join(__dirname, 'ui', 'lock-preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false, devTools: false }
+    });
+    dlg.setMenu(null);
+    const id = dlg.webContents.id;
+    let done = false;
+    const finish = (v) => { if (done) return; done = true; lockDialogs.delete(id); if (!dlg.isDestroyed()) dlg.close(); resolve(v); };
+    lockDialogs.set(id, {
+      submit: ({ old, pass }) => {
+        const r = opts.mode === 'create' ? guard.create(pass) : opts.mode === 'change' ? guard.change(old, pass) : guard.verify(pass);
+        if (r.ok) finish(true); else if (!dlg.isDestroyed()) dlg.webContents.send('lock:error', r.error);
+      },
+      cancel: () => finish(false),
+      forgot: async () => {
+        const c = await dialog.showMessageBox(dlg, {
+          type: 'warning', buttons: ['সব মুছে নতুন করে শুরু করুন', 'বাতিল'], defaultId: 1, cancelId: 1, noLink: true,
+          title: 'মাস্টার পাসওয়ার্ড রিসেট', message: 'মাস্টার পাসওয়ার্ড উদ্ধার করা সম্ভব নয়।',
+          detail: 'রিসেট করলে স্থায়ীভাবে মুছে যাবে:\n• সুরক্ষিত উইন্ডোর সব লগইন, হিস্টোরি, বুকমার্ক ও পাসওয়ার্ড\n• এই কম্পিউটারে সেভ করা সব পাসওয়ার্ড\n\nতারপর নতুন মাস্টার পাসওয়ার্ড তৈরি করতে পারবেন।'
+        });
+        if (c.response !== 0) return;
+        await resetVaultAll();
+        finish(false);
+        dialog.showMessageBox(parent || undefined, { type: 'info', message: 'রিসেট সম্পন্ন', detail: 'এখন নতুন মাস্টার পাসওয়ার্ড তৈরি করতে পারবেন।' });
+      }
+    });
+    dlg.on('closed', () => finish(false));
+    dlg.loadFile(path.join(__dirname, 'ui', 'lock.html'));
+    dlg.webContents.once('did-finish-load', () => { dlg.webContents.send('lock:init', { ...opts, dark: nativeTheme.shouldUseDarkColors || !!opts.vault }); dlg.show(); });
+  });
+}
+ipcMain.on('lock:submit', (e, d) => { const h = lockDialogs.get(e.sender.id); if (h) h.submit(d || {}); });
+ipcMain.on('lock:cancel', (e) => { const h = lockDialogs.get(e.sender.id); if (h) h.cancel(); });
+ipcMain.on('lock:forgot', (e) => { const h = lockDialogs.get(e.sender.id); if (h) h.forgot(); });
+
+// মাস্টার পাসওয়ার্ড না থাকলে তৈরি করায়, থাকলে যাচাই করে
+function ensureMaster(parent, { title, message, vault: forVault } = {}) {
+  if (!guard.isSet()) {
+    return askMaster(parent, { mode: 'create', vault: forVault, title: 'মাস্টার পাসওয়ার্ড তৈরি করুন',
+      message: 'সেভ করা পাসওয়ার্ড দেখা এবং সুরক্ষিত উইন্ডো খোলার জন্য একটি মাস্টার পাসওয়ার্ড লাগবে। এটি এই কম্পিউটারের Windows পাসওয়ার্ড থেকে আলাদা রাখুন।' });
+  }
+  return askMaster(parent, { mode: 'verify', vault: forVault, title, message });
+}
+
+// ---------- সুরক্ষিত উইন্ডো (ভল্ট) ----------
+let lastVaultActivity = 0;
+let vaultSaveTimer = null;
+function saveVaultSoon() { clearTimeout(vaultSaveTimer); vaultSaveTimer = setTimeout(() => { try { guard.saveVault(); } catch (e) { console.error('vault save', e.message); } }, 800); }
+function vaultWindows() { return [...windows.values()].filter((w) => w.vault); }
+
+async function openVaultWindow(parent, url) {
+  if (guard.isVaultOpen() && vaultWindows().length) { lastVaultActivity = Date.now(); return new Win({ vault: true, url }); }
+  const ok = await ensureMaster(parent, { vault: true, title: '🔒 সুরক্ষিত উইন্ডো খুলুন', message: 'এই উইন্ডোর লগইন, হিস্টোরি, বুকমার্ক ও পাসওয়ার্ড মাস্টার পাসওয়ার্ড দিয়ে সুরক্ষিত। পাসওয়ার্ড ছাড়া কেউ দেখতে পারবে না।' });
+  if (!ok) return null;
+  lastVaultActivity = Date.now();
+  return new Win({ vault: true, url });
+}
+
+function lockVault() {
+  clearTimeout(vaultSaveTimer);
+  for (const w of vaultWindows()) { try { w.win.close(); } catch (_) {} }
+  try { session.fromPartition(VAULT_PARTITION).flushStorageData(); } catch (_) {}
+  for (let i = downloads.length - 1; i >= 0; i--) if (downloads[i].mode === 'vault' && downloads[i].state !== 'progressing') downloads.splice(i, 1);
+  guard.lockVault();
+  broadcast();
+}
+
+async function resetVaultAll() {
+  for (const w of vaultWindows()) { try { w.win.destroy(); } catch (_) {} }
+  guard.reset();
+  try { const vs = session.fromPartition(VAULT_PARTITION); await vs.clearStorageData(); await vs.clearCache(); } catch (_) {}
+  broadcast();
+}
+
+// কিছুক্ষণ ব্যবহার না হলে সুরক্ষিত উইন্ডো নিজে থেকে লক
+setInterval(() => {
+  const mins = Number(store.get('settings').vaultAutoLock || 10);
+  if (!mins || !vaultWindows().length) return;
+  if (vaultWindows().some((w) => w.win.isFocused())) { lastVaultActivity = Date.now(); return; }
+  if (Date.now() - lastVaultActivity > mins * 60000) lockVault();
+}, 30000);
 
 // ---------- সিঙ্ক ----------
 const sync = new Sync(store, vault, () => broadcast());
@@ -516,7 +628,8 @@ async function checkIp(ses) {
 }
 
 // ---------- সেশন কনফিগারেশন (সিকিউরিটি) ----------
-function configureSession(ses, incognito) {
+function configureSession(ses, mode = 'normal') {
+  const incognito = mode !== 'normal';
   if (configuredSessions.has(ses)) return;
   configuredSessions.add(ses);
 
@@ -547,7 +660,8 @@ function configureSession(ses, incognito) {
         showPrayer: store.get('settings').showPrayer !== false,
         prayerCity: store.get('settings').prayerCity || 'dhaka',
         hijriAdjust: Number(store.get('settings').hijriAdjust) || 0,
-        incognito
+        incognito: mode === 'incognito',
+        vault: mode === 'vault'
       }), { headers: { 'content-type': 'application/json' } });
     }
     let base = u.host === 'assets' ? ASSETS : PAGES;
@@ -616,10 +730,10 @@ function configureSession(ses, incognito) {
     let i = 1;
     while (fs.existsSync(target)) target = path.join(dir, `${stem} (${i++})${ext}`);
     item.setSavePath(target);
-    const d = { id: downloadSeq++, name: path.basename(target), path: target, url: item.getURL(), total: item.getTotalBytes(), received: 0, state: 'progressing', paused: false };
+    const d = { id: downloadSeq++, name: path.basename(target), path: target, url: item.getURL(), total: item.getTotalBytes(), received: 0, state: 'progressing', paused: false, mode };
     downloads.unshift(d);
     d._item = item;
-    const push = () => { for (const w of windows.values()) w.ui.send('downloads', publicDownloads()); };
+    const push = () => { for (const w of windows.values()) if (!w.ui.isDestroyed()) w.ui.send('downloads', publicDownloads(w)); };
     item.on('updated', (_, state) => { d.received = item.getReceivedBytes(); d.total = item.getTotalBytes(); d.state = state; d.paused = item.isPaused(); push(); });
     item.once('done', (_, state) => {
       d.state = state; d.received = item.getReceivedBytes(); delete d._item; push();
@@ -641,21 +755,26 @@ function focusedWin() {
   return (f && windows.get(f.id)) || [...windows.values()].pop() || null;
 }
 
-function publicDownloads() {
-  return downloads.slice(0, 100).map(({ _item, ...d }) => d);
+function publicDownloads(w) {
+  const mode = w ? w.mode : 'normal';
+  return downloads.filter((d) => (d.mode || 'normal') === mode).slice(0, 100).map(({ _item, ...d }) => d);
 }
 
 // ---------- ব্রাউজার উইন্ডো ----------
-function overlayColors(incognito) {
-  const dark = incognito || nativeTheme.shouldUseDarkColors;
+function overlayColors(priv, vault) {
+  const dark = priv || nativeTheme.shouldUseDarkColors;
+  if (vault) return { color: '#1b1912', symbolColor: '#f1e3b8', height: 40 };
   return { color: dark ? '#1f2023' : '#dfe3e8', symbolColor: dark ? '#e8eaed' : '#3c4043', height: 40 };
 }
 
 class Win {
-  constructor({ incognito = false, url, restore } = {}) {
-    this.incognito = incognito;
-    this.ses = incognito ? session.fromPartition('ittihad-incognito') : session.defaultSession;
-    configureSession(this.ses, incognito);
+  constructor({ incognito = false, vault = false, url, restore } = {}) {
+    this.incognito = incognito && !vault;
+    this.vault = !!vault;
+    this.private = this.incognito || this.vault;
+    this.mode = this.vault ? 'vault' : this.incognito ? 'incognito' : 'normal';
+    this.ses = this.vault ? session.fromPartition(VAULT_PARTITION) : this.incognito ? session.fromPartition('ittihad-incognito') : session.defaultSession;
+    configureSession(this.ses, this.mode);
     this.tabs = new Map();
     this.order = [];
     this.activeId = null;
@@ -665,12 +784,12 @@ class Win {
 
     this.win = new BrowserWindow({
       width: 1280, height: 820, minWidth: 480, minHeight: 360,
-      title: incognito ? 'Ittihad Browser — ইনকগনিটো' : 'Ittihad Browser',
+      title: this.vault ? 'Ittihad Browser — সুরক্ষিত উইন্ডো' : incognito ? 'Ittihad Browser — ইনকগনিটো' : 'Ittihad Browser',
       icon: path.join(ASSETS, 'icon.png'),
-      backgroundColor: incognito ? '#202124' : (nativeTheme.shouldUseDarkColors ? '#202124' : '#ffffff'),
+      backgroundColor: this.private ? '#202124' : (nativeTheme.shouldUseDarkColors ? '#202124' : '#ffffff'),
       frame: process.platform === 'darwin',
       titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
-      titleBarOverlay: process.platform === 'darwin' ? false : overlayColors(incognito),
+      titleBarOverlay: process.platform === 'darwin' ? false : overlayColors(this.private, this.vault),
       show: false,
       webPreferences: {
         preload: path.join(__dirname, 'ui', 'preload.js'),
@@ -679,16 +798,23 @@ class Win {
     });
     this.win.setMenuBarVisibility(false);
     this.ui = this.win.webContents;
-    this.ui.loadFile(path.join(__dirname, 'ui', 'index.html'), { query: { incognito: incognito ? '1' : '0', platform: process.platform } });
+    this.ui.loadFile(path.join(__dirname, 'ui', 'index.html'), { query: { incognito: this.incognito ? '1' : '0', vault: this.vault ? '1' : '0', platform: process.platform } });
     this.win.once('ready-to-show', () => this.win.show());
     this.ui.once('did-finish-load', () => {
       if (restore && restore.tabs && restore.tabs.length) this.restoreTabs(restore);
       else this.newTab(url || store.get('settings').homePage || NEWTAB, true);
-      this.ui.send('downloads', publicDownloads());
+      this.ui.send('downloads', publicDownloads(this));
     });
     this.createOverlay();
     this.win.on('resize', () => { this.hideOverlay(); this.relayout(); });
     this.win.on('blur', () => this.hideOverlay('suggest'));
+    if (this.vault) { this.win.on('focus', () => { lastVaultActivity = Date.now(); }); lastVaultActivity = Date.now(); }
+    // মাউসের সাইড বোতাম (পেছনে/সামনে)
+    this.win.on('app-command', (e, cmd) => {
+      const wc = this.active && this.active.view && this.active.view.webContents; if (!wc) return;
+      if (cmd === 'browser-backward' && navHist(wc).canGoBack()) navHist(wc).goBack();
+      if (cmd === 'browser-forward' && navHist(wc).canGoForward()) navHist(wc).goForward();
+    });
     this.win.on('enter-full-screen', () => this.relayout());
     this.win.on('leave-full-screen', () => { this.fullscreen = false; this.ui.send('fullscreen', false); this.relayout(); });
     this.win.on('closed', () => this.onClosed());
@@ -700,6 +826,7 @@ class Win {
     for (const t of this.tabs.values()) this.destroyView(t);
     windows.delete(this.id);
     if (windows.size) scheduleSessionSave();
+    if (this.vault && ![...windows.values()].some((w) => w.vault)) lockVault();
     if (this.incognito && ![...windows.values()].some((w) => w.incognito)) {
       this.ses.clearStorageData(); this.ses.clearCache(); this.ses.clearAuthCache();
     }
@@ -760,6 +887,10 @@ class Win {
     wc.on('enter-html-full-screen', () => { this.fullscreen = true; this.ui.send('fullscreen', true); this.win.setFullScreen(true); this.relayout(); });
     wc.on('leave-html-full-screen', () => { this.fullscreen = false; this.ui.send('fullscreen', false); this.win.setFullScreen(false); this.relayout(); });
     wc.on('context-menu', (e, p) => this.contextMenu(tab, p));
+    wc.on('before-input-event', (e, input) => {
+      if (this.vault) lastVaultActivity = Date.now();
+      if (input.type === 'keyDown' && input.key === 'Escape' && wc.isLoading()) wc.stop();
+    });
     wc.on('zoom-changed', (e, dir) => { this.zoom(dir === 'in' ? 'in' : 'out'); });
     wc.on('render-process-gone', () => { tab.crashed = true; tab.title = '⚠ পেজ ক্র্যাশ করেছে — রিলোড করুন'; upd(); });
     return view;
@@ -813,6 +944,14 @@ class Win {
 
   record(tab) {
     if (this.incognito || !/^https?:/.test(tab.url || '')) return;
+    if (this.vault) {
+      if (!guard.vault) return;
+      const h = guard.vault.history;
+      if (h.length && h[0].url === tab.url) h[0].title = tab.title || h[0].title;
+      else h.unshift({ url: tab.url, title: tab.title || tab.url, time: Date.now() });
+      if (h.length > 3000) h.length = 3000;
+      saveVaultSoon(); return;
+    }
     store.addHistory({ url: tab.url, title: tab.title || tab.url });
   }
 
@@ -943,7 +1082,7 @@ class Win {
     if (p.linkURL) {
       items.push(
         { label: 'নতুন ট্যাবে লিংক খুলুন', click: () => this.newTab(p.linkURL, false, tab.id) },
-        { label: 'নতুন উইন্ডোতে লিংক খুলুন', click: () => new Win({ url: p.linkURL }) },
+        { label: this.vault ? 'নতুন সুরক্ষিত উইন্ডোতে লিংক খুলুন' : 'নতুন উইন্ডোতে লিংক খুলুন', click: () => new Win({ url: p.linkURL, vault: this.vault }) },
         { label: 'ইনকগনিটো উইন্ডোতে লিংক খুলুন', click: () => new Win({ incognito: true, url: p.linkURL }) },
         { label: 'লিংক সেভ করুন…', click: () => wc.downloadURL(p.linkURL) },
         { label: 'লিংক কপি করুন', click: () => clipboard.writeText(p.linkURL) }
@@ -1037,7 +1176,7 @@ class Win {
     this.win.contentView.addChildView(this.overlay);
   }
 
-  isDark() { return this.incognito || nativeTheme.shouldUseDarkColors; }
+  isDark() { return this.private || nativeTheme.shouldUseDarkColors; }
 
   showOverlay(mode, b, data) {
     if (!this.overlay || !this.ovReady || this.fullscreen) return;
@@ -1167,7 +1306,7 @@ class Win {
     const t = this.tabs.get(id); if (!t) return;
     const i = this.order.indexOf(id);
     const muted = t.view ? t.view.webContents.isAudioMuted() : false;
-    const bm = store.get('bookmarks').some((b) => b.url === t.url);
+    const bm = bmList(this).some((b) => b.url === t.url);
     const closeMany = (ids) => ids.forEach((x) => { if (!this.tabs.get(x).pinned) this.closeTab(x); });
     Menu.buildFromTemplate([
       { label: 'ডানে নতুন ট্যাব', click: () => this.newTab(NEWTAB, true, id) },
@@ -1176,8 +1315,8 @@ class Win {
       { label: 'ডুপ্লিকেট করুন', click: () => this.duplicate(id) },
       { label: t.pinned ? 'আনপিন করুন' : 'পিন করুন', click: () => this.togglePin(id) },
       { label: muted ? 'সাইটের শব্দ চালু করুন' : 'সাইট মিউট করুন', enabled: !!t.view, click: () => { t.view.webContents.setAudioMuted(!muted); this.sendState(); } },
-      { label: bm ? 'বুকমার্ক থেকে সরান' : 'বুকমার্ক করুন', enabled: /^https?:/.test(t.url || ''), click: () => toggleBookmarkFor(t.url, t.title) },
-      { label: 'নতুন উইন্ডোতে সরান', enabled: this.order.length > 1 && !this.incognito, click: () => { const u = realUrl(t.view ? t.view.webContents.getURL() : t.url); this.closeTab(id); new Win({ url: u }); } },
+      { label: bm ? 'বুকমার্ক থেকে সরান' : 'বুকমার্ক করুন', enabled: /^https?:/.test(t.url || ''), click: () => toggleBookmarkFor(t.url, t.title, this) },
+      { label: 'নতুন উইন্ডোতে সরান', enabled: this.order.length > 1 && !this.incognito, click: () => { const u = realUrl(t.view ? t.view.webContents.getURL() : t.url); this.closeTab(id); new Win({ url: u, vault: this.vault }); } },
       { type: 'separator' },
       { label: 'ট্যাব বন্ধ করুন', accelerator: 'CmdOrCtrl+W', click: () => this.closeTab(id) },
       { label: 'অন্য সব ট্যাব বন্ধ করুন', enabled: this.order.length > 1, click: () => closeMany(this.order.filter((x) => x !== id)) },
@@ -1201,16 +1340,32 @@ class Win {
     Menu.buildFromTemplate(items).popup({ window: this.win });
   }
 
+  tabSearch() {
+    const items = [];
+    for (const ww of windows.values()) {
+      if (ww.mode !== this.mode) continue;
+      for (const id of ww.order) {
+        const t = ww.tabs.get(id);
+        items.push({ label: (id === ww.activeId && ww === this ? '● ' : '') + (t.title || t.url || 'নতুন ট্যাব').slice(0, 70), click: () => { ww.activate(id); ww.win.focus(); } });
+      }
+    }
+    if (this.closed.length) {
+      items.push({ type: 'separator' }, { label: 'সম্প্রতি বন্ধ করা', enabled: false });
+      for (const c of this.closed.slice(-5).reverse()) items.push({ label: (c.title || c.url).slice(0, 70), click: () => this.newTab(c.url) });
+    }
+    Menu.buildFromTemplate(items).popup({ window: this.win });
+  }
+
   bookmarkMenu(url) {
-    const b = store.get('bookmarks').find((x) => x.url === url); if (!b) return;
+    const b = bmList(this).find((x) => x.url === url); if (!b) return;
     Menu.buildFromTemplate([
       { label: 'খুলুন', click: () => this.go(url) },
       { label: 'নতুন ট্যাবে খুলুন', click: () => this.newTab(url) },
-      { label: 'নতুন উইন্ডোতে খুলুন', click: () => new Win({ url }) },
+      { label: 'নতুন উইন্ডোতে খুলুন', click: () => new Win({ url, vault: this.vault }) },
       { label: 'ইনকগনিটো উইন্ডোতে খুলুন', click: () => new Win({ incognito: true, url }) },
       { type: 'separator' },
       { label: 'এডিট করুন…', click: () => this.ui.send('bookmark-edit', url) },
-      { label: 'মুছে ফেলুন', click: () => toggleBookmarkFor(url) },
+      { label: 'মুছে ফেলুন', click: () => toggleBookmarkFor(url, '', this) },
       { type: 'separator' },
       { label: 'বুকমার্ক বার লুকান', click: () => { store.get('settings').showBookmarksBar = false; store.save(); broadcast(); } }
     ]).popup({ window: this.win });
@@ -1225,6 +1380,7 @@ class Win {
     if (url.startsWith('ittihad://error/') || url.startsWith('ittihad://danger/')) { try { url = new URL(url).searchParams.get('url') || ''; } catch (_) {} }
     return {
       incognito: this.incognito,
+      vault: this.vault,
       activeId: this.activeId,
       tabs: this.order.map((id) => {
         const x = this.tabs.get(id);
@@ -1236,16 +1392,16 @@ class Win {
       canForward: h ? h.canGoForward() : false,
       loading: t ? t.loading : false,
       zoom: t && t.zoom ? Math.round(Math.pow(1.2, t.zoom) * 100) : 100,
-      bookmarked: !!store.get('bookmarks').find((b) => b.url === url),
+      bookmarked: !!bmList(this).find((b) => b.url === url),
       blockedHere: t ? t.blocked || 0 : 0,
       blockedTotal: store.get('stats').blockedTotal || 0,
       adblock: s.adblock,
       adblockReady: !!blocker,
       vpn: { connected: store.get('vpn').connected, server: (activeServer() || {}).name || '' },
-      bookmarks: store.get('bookmarks'),
+      bookmarks: bmList(this),
       showBookmarksBar: s.showBookmarksBar,
       theme: s.theme,
-      dark: this.incognito || nativeTheme.shouldUseDarkColors,
+      dark: this.private || nativeTheme.shouldUseDarkColors,
       dangerous: t ? /^ittihad:\/\/danger\//.test(t.url || '') : false
     };
   }
@@ -1253,7 +1409,7 @@ class Win {
   sendState() {
     if (this.ui.isDestroyed()) return;
     this.ui.send('state', this.state());
-    if (!this.incognito) scheduleSessionSave();
+    if (!this.private) scheduleSessionSave();
   }
 
   mainMenu() {
@@ -1261,9 +1417,12 @@ class Win {
       { label: 'নতুন ট্যাব', accelerator: 'CmdOrCtrl+T', click: () => this.newTab() },
       { label: 'নতুন উইন্ডো', accelerator: 'CmdOrCtrl+N', click: () => new Win() },
       { label: 'নতুন ইনকগনিটো উইন্ডো', accelerator: 'CmdOrCtrl+Shift+N', click: () => new Win({ incognito: true }) },
+      { label: '🔒 নতুন সুরক্ষিত উইন্ডো', accelerator: 'CmdOrCtrl+Shift+L', click: () => openVaultWindow(this.win) },
+      ...(this.vault ? [{ label: '🔒 সুরক্ষিত উইন্ডো এখনই লক করুন', click: () => lockVault() }] : []),
       { type: 'separator' },
       { label: 'হিস্টোরি', accelerator: 'CmdOrCtrl+H', click: () => this.ui.send('panel', 'history') },
       { label: 'পাসওয়ার্ড', click: () => this.ui.send('panel', 'passwords') },
+      { label: 'টাস্ক ম্যানেজার', accelerator: 'Shift+Esc', click: () => this.ui.send('panel', 'tasks') },
       { label: 'সিঙ্ক', click: () => this.ui.send('panel', 'settings') },
       { label: 'ডাউনলোড', accelerator: 'CmdOrCtrl+J', click: () => this.ui.send('panel', 'downloads') },
       { label: 'বুকমার্ক', click: () => this.ui.send('panel', 'bookmarks') },
@@ -1299,16 +1458,22 @@ function winOf(e) {
   return (bw && windows.get(bw.id)) || [...windows.values()].find((w) => w.overlay && w.overlay.webContents === e.sender);
 }
 
-function toggleBookmarkFor(url, title) {
+function toggleBookmarkFor(url, title, w) {
   if (!/^https?:/.test(url || '')) return false;
-  const b = store.get('bookmarks'); const i = b.findIndex((x) => x.url === url);
+  const b = bmList(w); const i = b.findIndex((x) => x.url === url);
+  const vault = w && w.vault;
   const tb = store.get('tombstones').bookmarks;
   let added = false;
-  if (i >= 0) { b.splice(i, 1); tb[url] = Date.now(); }
-  else { b.push({ title: title || url, url, added: Date.now() }); delete tb[url]; added = true; }
-  store.save(); scheduleSync(); broadcast();
+  if (i >= 0) { b.splice(i, 1); if (!vault) tb[url] = Date.now(); }
+  else { b.push({ title: title || url, url, added: Date.now() }); if (!vault) delete tb[url]; added = true; }
+  bmSaved(w); broadcast();
   return added;
 }
+
+// সুরক্ষিত উইন্ডোর বুকমার্ক/হিস্টোরি আলাদা ও এনক্রিপ্টেড
+function bmList(w) { return w && w.vault ? (guard.vault ? guard.vault.bookmarks : []) : store.get('bookmarks'); }
+function historyList(w) { return w && w.vault ? (guard.vault ? guard.vault.history : []) : store.get('history'); }
+function bmSaved(w) { if (w && w.vault) saveVaultSoon(); else { store.save(); scheduleSync(); } }
 
 ipcMain.on('cmd', (e, action, arg) => {
   const w = winOf(e); if (!w) return;
@@ -1336,6 +1501,8 @@ ipcMain.on('cmd', (e, action, arg) => {
     case 'bookmark-menu': w.bookmarkMenu(arg); break;
     case 'pin': w.togglePin(arg); break;
     case 'screenshot': w.screenshot(); break;
+    case 'vault-lock': lockVault(); break;
+    case 'tab-search': w.tabSearch(); break;
     case 'back': if (wc && navHist(wc).canGoBack()) navHist(wc).goBack(); break;
     case 'forward': if (wc && navHist(wc).canGoForward()) navHist(wc).goForward(); break;
     case 'reload': if (wc) (arg ? wc.reloadIgnoringCache() : wc.reload()); else if (t) w.load(t, t.url); break;
@@ -1350,7 +1517,7 @@ ipcMain.on('cmd', (e, action, arg) => {
     case 'focus-page': if (wc) wc.focus(); break;
     case 'toggle-bookmark': {
       if (!t || !t.url || t.url.startsWith('ittihad:')) break;
-      const added = toggleBookmarkFor(t.url, t.title);
+      const added = toggleBookmarkFor(t.url, t.title, w);
       const u = t.url;
       w.toast(added ? 'বুকমার্ক যোগ হয়েছে' : 'বুকমার্ক সরানো হয়েছে', added ? { label: 'নাম বদলান', run: () => w.ui.send('bookmark-edit', u) } : null, added ? '★' : '☆');
       store.save(); broadcast(); break;
@@ -1369,12 +1536,13 @@ ipcMain.on('cmd', (e, action, arg) => {
 function broadcast() { for (const w of windows.values()) w.sendState(); }
 
 ipcMain.handle('get', (e, what) => {
+  const gw = winOf(e);
   switch (what) {
     case 'settings': return store.get('settings');
     case 'vpn': return store.get('vpn');
-    case 'history': return store.get('history').slice(0, 1000);
-    case 'bookmarks': return store.get('bookmarks');
-    case 'downloads': return publicDownloads();
+    case 'history': return historyList(gw).slice(0, 1000);
+    case 'bookmarks': return bmList(gw);
+    case 'downloads': return publicDownloads(winOf(e));
     case 'stats': return store.get('stats');
     case 'versions': return { app: app.getVersion(), chrome: process.versions.chrome };
   }
@@ -1420,9 +1588,20 @@ ipcMain.handle('do', async (e, action, arg) => {
       store.save(); return v;
     }
     case 'open': if (w) w.newTab(arg); return true;
-    case 'delete-bookmark': { store.get('tombstones').bookmarks[arg] = Date.now(); store.set('bookmarks', store.get('bookmarks').filter((b) => b.url !== arg)); scheduleSync(); broadcast(); return true; }
-    case 'delete-history-item': { store.set('history', store.get('history').filter((h) => h.time !== arg)); return true; }
+    case 'delete-bookmark': {
+      if (w && w.vault) { if (guard.vault) guard.vault.bookmarks = guard.vault.bookmarks.filter((b) => b.url !== arg); saveVaultSoon(); broadcast(); return true; }
+      store.get('tombstones').bookmarks[arg] = Date.now(); store.set('bookmarks', store.get('bookmarks').filter((b) => b.url !== arg)); scheduleSync(); broadcast(); return true;
+    }
+    case 'delete-history-item': {
+      if (w && w.vault) { if (guard.vault) guard.vault.history = guard.vault.history.filter((h) => h.time !== arg); saveVaultSoon(); return true; }
+      store.set('history', store.get('history').filter((h) => h.time !== arg)); return true;
+    }
     case 'clear-data': {
+      if (w && w.vault) {
+        if (guard.vault) guard.vault.history = []; saveVaultSoon();
+        if (arg && arg.cookies) await w.ses.clearStorageData();
+        await w.ses.clearCache(); return true;
+      }
       store.set('history', []);
       const ses = session.defaultSession;
       if (arg && arg.cookies) await ses.clearStorageData();
@@ -1482,6 +1661,23 @@ ipcMain.handle('do', async (e, action, arg) => {
       store.save(); nativeTheme.themeSource = store.get('settings').theme; broadcast();
       return { bookmarks: n };
     }
+    // ----- টাস্ক ম্যানেজার -----
+    case 'task-list': {
+      const metrics = new Map(app.getAppMetrics().map((m) => [m.pid, m]));
+      const rows = [];
+      let total = 0;
+      for (const m of metrics.values()) total += (m.memory && m.memory.workingSetSize) || 0;
+      for (const id of w.order) {
+        const t = w.tabs.get(id);
+        if (!t.view) { rows.push({ id, title: t.title || t.url, sleeping: true, mem: 0, cpu: 0 }); continue; }
+        const m = metrics.get(t.view.webContents.getOSProcessId());
+        rows.push({ id, title: t.title || t.url, mem: m ? Math.round(m.memory.workingSetSize / 1024) : 0, cpu: m ? Math.round(m.cpu.percentCPUUsage * 10) / 10 : 0 });
+      }
+      return { rows, total: Math.round(total / 1024) };
+    }
+    case 'task-end': { const t = w.tabs.get(arg); if (t && t.view) { try { t.view.webContents.forcefullyCrashRenderer(); } catch (_) { w.closeTab(arg); } } return true; }
+    case 'task-sleep': { const t = w.tabs.get(arg); if (t && t.view && arg !== w.activeId) { t.url = t.view.webContents.getURL() || t.url; w.destroyView(t); t.sleeping = true; w.sendState(); } return true; }
+
     // ----- সাইটের তথ্য -----
     case 'site-info': {
       const t = w.active; if (!t || !t.view) return null;
@@ -1508,23 +1704,57 @@ ipcMain.handle('do', async (e, action, arg) => {
       return true;
     }
     case 'bookmark-update': {
-      const b = store.get('bookmarks').find((x) => x.url === arg.oldUrl); if (!b) return false;
+      const b = bmList(w).find((x) => x.url === arg.oldUrl); if (!b) return false;
       const nu = /^https?:/.test(arg.url) ? arg.url : toUrl(arg.url);
-      if (nu !== b.url) { store.get('tombstones').bookmarks[b.url] = Date.now(); b.url = nu; b.added = Date.now(); }
+      if (nu !== b.url) { if (!w.vault) store.get('tombstones').bookmarks[b.url] = Date.now(); b.url = nu; }
       b.title = String(arg.title || '').trim() || nu; b.added = Date.now();
-      store.save(); scheduleSync(); broadcast(); return true;
+      bmSaved(w); broadcast(); return true;
     }
     case 'bookmark-move': {
-      const b = store.get('bookmarks'); const i = b.findIndex((x) => x.url === arg.url);
+      const b = bmList(w); const i = b.findIndex((x) => x.url === arg.url);
       if (i < 0) return false; const [x] = b.splice(i, 1); b.splice(Math.max(0, Math.min(arg.to, b.length)), 0, x);
-      store.save(); broadcast(); return true;
+      bmSaved(w); broadcast(); return true;
     }
 
     // ----- পাসওয়ার্ড ম্যানেজার -----
-    case 'passwords-list': return store.get('passwords').map((p) => ({ id: p.id, origin: p.origin, username: p.username, updated: p.updated })).sort((a, b) => a.origin.localeCompare(b.origin));
-    case 'password-reveal': { const p = store.get('passwords').find((x) => x.id === arg); return p ? vault.dec(p.pass) : ''; }
-    case 'password-copy': { const p = store.get('passwords').find((x) => x.id === arg); if (p) { clipboard.writeText(vault.dec(p.pass)); setTimeout(() => { if (clipboard.readText() === vault.dec(p.pass)) clipboard.clear(); }, 30000); } return !!p; }
+    case 'passwords-list': {
+      const inV = w && w.vault;
+      const src = inV ? (guard.vault ? guard.vault.passwords : []) : store.get('passwords');
+      if (!guard.canView()) return { locked: true, hasMaster: guard.isSet(), count: src.length, vault: !!inV };
+      return { locked: false, vault: !!inV, secondsLeft: Math.round((guard.viewUntil - Date.now()) / 1000),
+        items: src.map((p) => ({ id: p.id, origin: p.origin, username: p.username, updated: p.updated })).sort((a, b) => a.origin.localeCompare(b.origin)) };
+    }
+    case 'passwords-unlock': {
+      const ok = await ensureMaster(w.win, { vault: w.vault, title: 'পাসওয়ার্ড দেখতে যাচাই করুন', message: 'নিরাপত্তার জন্য সেভ করা পাসওয়ার্ড দেখা, কপি বা এক্সপোর্টের আগে মাস্টার পাসওয়ার্ড দিন। ৩ মিনিট পর আবার লক হয়ে যাবে।' });
+      if (ok) {
+        guard.grantView();
+        if (!vaultWindows().length) { try { guard.saveVault(); } catch (_) {} guard.key = null; guard.vault = null; }   // শুধু দেখার জন্য — ভল্টের চাবি রাখা হয় না
+      }
+      return ok;
+    }
+    case 'passwords-lock': guard.lockView(); return true;
+    case 'master-change': {
+      if (!guard.isSet()) return ensureMaster(w.win, {});
+      const ok = await askMaster(w.win, { mode: 'change', title: 'মাস্টার পাসওয়ার্ড বদলান', message: 'বর্তমান পাসওয়ার্ড ও নতুন পাসওয়ার্ড দিন।' });
+      if (ok && !vaultWindows().length) { guard.key = null; guard.vault = null; }
+      return ok;
+    }
+    case 'master-status': return { set: guard.isSet(), vaultOpen: vaultWindows().length > 0 };
+    case 'vault-open': openVaultWindow(w.win); return true;
+    case 'password-reveal': {
+      if (!guard.canView()) return { error: 'locked' };
+      const p = findPw(w, arg); return p ? pwText(w, p) : '';
+    }
+    case 'password-copy': {
+      if (!guard.canView()) return false;
+      const p = findPw(w, arg); if (!p) return false;
+      const txt = pwText(w, p); clipboard.writeText(txt);
+      setTimeout(() => { if (clipboard.readText() === txt) clipboard.clear(); }, 30000);
+      return true;
+    }
     case 'password-delete': {
+      if (!guard.canView()) return false;
+      if (w.vault) { if (guard.vault) guard.vault.passwords = guard.vault.passwords.filter((x) => x.id !== arg); saveVaultSoon(); return true; }
       const list = store.get('passwords'); const p = list.find((x) => x.id === arg);
       if (p) { store.get('tombstones').passwords[p.origin + '|' + p.username] = Date.now(); store.data.passwords = list.filter((x) => x.id !== arg); store.save(); scheduleSync(); }
       return true;
@@ -1547,6 +1777,7 @@ ipcMain.handle('do', async (e, action, arg) => {
       return { count: n, file: r.filePaths[0] };
     }
     case 'passwords-export-csv': {
+      if (!guard.canView()) return { error: 'আগে মাস্টার পাসওয়ার্ড দিয়ে আনলক করুন' };
       const c = await dialog.showMessageBox(w.win, { type: 'warning', buttons: ['এক্সপোর্ট করুন', 'বাতিল'], defaultId: 1, cancelId: 1, message: 'পাসওয়ার্ড এক্সপোর্ট', detail: 'এক্সপোর্ট করা ফাইলে সব পাসওয়ার্ড খোলা অবস্থায় (এনক্রিপশন ছাড়া) থাকবে। যে কেউ ফাইলটি পেলে আপনার পাসওয়ার্ড দেখতে পারবে। কাজ শেষে ফাইলটি মুছে ফেলুন।' });
       if (c.response !== 0) return null;
       const r = await dialog.showSaveDialog(w.win, { defaultPath: path.join(app.getPath('documents'), 'ittihad-passwords.csv'), filters: [{ name: 'CSV', extensions: ['csv'] }] });
@@ -1613,53 +1844,108 @@ function configureDns() {
 }
 
 function shortcuts() {
+  // Google Chrome-এর (Windows) কিবোর্ড শর্টকাট
   const W = () => windows.get(BrowserWindow.getFocusedWindow()?.id);
   const A = (fn) => () => { const w = W(); if (w) fn(w); };
+  const AW = (fn) => () => { const w = W(); const wc = w && w.active && w.active.view && w.active.view.webContents; if (wc) fn(wc, w); };
   const tabRel = (w, d) => { const i = w.order.indexOf(w.activeId); w.activate(w.order[(i + d + w.order.length) % w.order.length]); };
+  const moveTab = (w, d) => { const i = w.order.indexOf(w.activeId); const j = i + d; if (j < 0 || j >= w.order.length) return; const [x] = w.order.splice(i, 1); w.order.splice(j, 0, x); w.sendState(); };
+  const back = AW((wc) => { if (navHist(wc).canGoBack()) navHist(wc).goBack(); });
+  const fwd = AW((wc) => { if (navHist(wc).canGoForward()) navHist(wc).goForward(); });
+  const reload = AW((wc) => wc.reload());
+  const hard = AW((wc) => wc.reloadIgnoringCache());
+  const closeTab = A((w) => w.closeTab(w.activeId));
+  const addr = A((w) => w.ui.send('focus-address'));
+  const menu = A((w) => w.mainMenu());
+  const findStep = (dir) => A((w) => w.ui.send('find-step', dir));
+  const devtools = AW((wc) => wc.toggleDevTools());
+  const item = (label, accelerator, click) => ({ label, accelerator, click });
+
   const tpl = [{
     label: 'Ittihad',
     submenu: [
-      { label: 'New Tab', accelerator: 'CmdOrCtrl+T', click: A((w) => w.newTab()) },
-      { label: 'New Window', accelerator: 'CmdOrCtrl+N', click: () => new Win() },
-      { label: 'Incognito', accelerator: 'CmdOrCtrl+Shift+N', click: () => new Win({ incognito: true }) },
-      { label: 'Close Tab', accelerator: 'CmdOrCtrl+W', click: A((w) => w.closeTab(w.activeId)) },
-      { label: 'Reopen Tab', accelerator: 'CmdOrCtrl+Shift+T', click: A((w) => { const c = w.closed.pop(); if (c) w.newTab(c.url); }) },
-      { label: 'Next Tab', accelerator: 'Ctrl+Tab', click: A((w) => tabRel(w, 1)) },
-      { label: 'Prev Tab', accelerator: 'Ctrl+Shift+Tab', click: A((w) => tabRel(w, -1)) },
-      ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({ label: 'Tab ' + n, accelerator: 'CmdOrCtrl+' + n, click: A((w) => w.order[n - 1] && w.activate(w.order[n - 1])) })),
-      { label: 'Last Tab', accelerator: 'CmdOrCtrl+9', click: A((w) => w.activate(w.order[w.order.length - 1])) },
-      { label: 'Address', accelerator: 'CmdOrCtrl+L', click: A((w) => w.ui.send('focus-address')) },
-      { label: 'Address2', accelerator: 'F6', click: A((w) => w.ui.send('focus-address')) },
-      { label: 'Reload', accelerator: 'CmdOrCtrl+R', click: A((w) => w.active?.view?.webContents.reload()) },
-      { label: 'Reload2', accelerator: 'F5', click: A((w) => w.active?.view?.webContents.reload()) },
-      { label: 'Hard Reload', accelerator: 'CmdOrCtrl+Shift+R', click: A((w) => w.active?.view?.webContents.reloadIgnoringCache()) },
-      { label: 'Back', accelerator: 'Alt+Left', click: A((w) => { const wc = w.active?.view?.webContents; if (wc && navHist(wc).canGoBack()) navHist(wc).goBack(); }) },
-      { label: 'Forward', accelerator: 'Alt+Right', click: A((w) => { const wc = w.active?.view?.webContents; if (wc && navHist(wc).canGoForward()) navHist(wc).goForward(); }) },
-      { label: 'Find', accelerator: 'CmdOrCtrl+F', click: A((w) => w.ui.send('find-open')) },
-      { label: 'Bookmark', accelerator: 'CmdOrCtrl+D', click: A((w) => w.ui.send('cmd-bookmark')) },
-      { label: 'History', accelerator: 'CmdOrCtrl+H', click: A((w) => w.ui.send('panel', 'history')) },
-      { label: 'Downloads', accelerator: 'CmdOrCtrl+J', click: A((w) => w.ui.send('panel', 'downloads')) },
-      { label: 'Zoom In', accelerator: 'CmdOrCtrl+=', click: A((w) => w.zoom('in')) },
-      { label: 'Zoom In2', accelerator: 'CmdOrCtrl+Plus', click: A((w) => w.zoom('in')) },
-      { label: 'Zoom Out', accelerator: 'CmdOrCtrl+-', click: A((w) => w.zoom('out')) },
-      { label: 'Zoom Reset', accelerator: 'CmdOrCtrl+0', click: A((w) => w.zoom('reset')) },
-      { label: 'Print', accelerator: 'CmdOrCtrl+P', click: A((w) => w.active?.view?.webContents.print()) },
-      { label: 'Save Page', accelerator: 'CmdOrCtrl+S', click: A((w) => w.savePage()) },
-      { label: 'Screenshot', accelerator: 'CmdOrCtrl+Shift+S', click: A((w) => w.screenshot()) },
-      { label: 'Clear Data', accelerator: 'CmdOrCtrl+Shift+Delete', click: A((w) => w.ui.send('panel', 'settings')) },
-      { label: 'View Source', accelerator: 'CmdOrCtrl+U', click: A((w) => { const wc = w.active?.view?.webContents; if (wc) w.newTab('view-source:' + wc.getURL(), true, w.activeId); }) },
-      { label: 'Bookmarks Bar', accelerator: 'CmdOrCtrl+Shift+B', click: () => { const s = store.get('settings'); s.showBookmarksBar = !s.showBookmarksBar; store.save(); broadcast(); } },
-      { label: 'Bookmark Manager', accelerator: 'CmdOrCtrl+Shift+O', click: A((w) => w.ui.send('panel', 'bookmarks')) },
-      { label: 'Home', accelerator: 'Alt+Home', click: A((w) => { const t = w.active; if (t) w.load(t, store.get('settings').homePage || NEWTAB); }) },
-      { label: 'Search', accelerator: 'CmdOrCtrl+K', click: A((w) => w.ui.send('focus-address')) },
-      { label: 'Search2', accelerator: 'CmdOrCtrl+E', click: A((w) => w.ui.send('focus-address')) },
-      { label: 'Console', accelerator: 'CmdOrCtrl+Shift+J', click: A((w) => w.active?.view?.webContents.openDevTools()) },
-      { label: 'Close Window', accelerator: 'CmdOrCtrl+Shift+W', click: A((w) => w.win.close()) },
-      { label: 'DevTools', accelerator: 'F12', click: A((w) => w.active?.view?.webContents.toggleDevTools()) },
-      { label: 'Fullscreen', accelerator: 'F11', click: A((w) => { w.fullscreen = !w.win.isFullScreen(); w.win.setFullScreen(w.fullscreen); w.ui.send('fullscreen', w.fullscreen); }) },
-      { role: 'quit', accelerator: 'CmdOrCtrl+Q' }
+      // ট্যাব ও উইন্ডো
+      item('New Tab', 'CmdOrCtrl+T', A((w) => w.newTab())),
+      item('New Window', 'CmdOrCtrl+N', () => new Win()),
+      item('Incognito', 'CmdOrCtrl+Shift+N', () => new Win({ incognito: true })),
+      item('Secure Window', 'CmdOrCtrl+Shift+L', () => openVaultWindow(BrowserWindow.getFocusedWindow())),
+      item('Close Tab', 'CmdOrCtrl+W', closeTab),
+      item('Close Tab 2', 'CmdOrCtrl+F4', closeTab),
+      item('Close Window', 'CmdOrCtrl+Shift+W', A((w) => w.win.close())),
+      item('Reopen Tab', 'CmdOrCtrl+Shift+T', A((w) => { const c = w.closed.pop(); if (c) w.newTab(c.url); })),
+      item('Next Tab', 'Ctrl+Tab', A((w) => tabRel(w, 1))),
+      item('Next Tab 2', 'CmdOrCtrl+PageDown', A((w) => tabRel(w, 1))),
+      item('Prev Tab', 'Ctrl+Shift+Tab', A((w) => tabRel(w, -1))),
+      item('Prev Tab 2', 'CmdOrCtrl+PageUp', A((w) => tabRel(w, -1))),
+      item('Move Tab Right', 'CmdOrCtrl+Shift+PageDown', A((w) => moveTab(w, 1))),
+      item('Move Tab Left', 'CmdOrCtrl+Shift+PageUp', A((w) => moveTab(w, -1))),
+      ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => item('Tab ' + n, 'CmdOrCtrl+' + n, A((w) => w.order[n - 1] && w.activate(w.order[n - 1])))),
+      item('Last Tab', 'CmdOrCtrl+9', A((w) => w.activate(w.order[w.order.length - 1]))),
+      item('Tab Search', 'CmdOrCtrl+Shift+A', A((w) => w.tabSearch())),
+      item('Quit', 'CmdOrCtrl+Shift+Q', () => app.quit()),
+      // নেভিগেশন
+      item('Back', 'Alt+Left', back),
+      item('Forward', 'Alt+Right', fwd),
+      item('Home', 'Alt+Home', A((w) => { const t = w.active; if (t) w.load(t, store.get('settings').homePage || NEWTAB); })),
+      item('Reload', 'CmdOrCtrl+R', reload),
+      item('Reload 2', 'F5', reload),
+      item('Hard Reload', 'CmdOrCtrl+Shift+R', hard),
+      item('Hard Reload 2', 'Shift+F5', hard),
+      item('Hard Reload 3', 'CmdOrCtrl+F5', hard),
+      item('Open File', 'CmdOrCtrl+O', A(async (w) => {
+        const r = await dialog.showOpenDialog(w.win, { title: 'ফাইল খুলুন', properties: ['openFile'], filters: [{ name: 'ওয়েবপেজ, PDF, ছবি', extensions: ['html', 'htm', 'mhtml', 'pdf', 'txt', 'png', 'jpg', 'jpeg', 'gif', 'svg', 'webp'] }, { name: 'সব ফাইল', extensions: ['*'] }] });
+        if (!r.canceled && r.filePaths[0]) w.newTab(pathToFileURL(r.filePaths[0]).toString());
+      })),
+      // ঠিকানা বার
+      item('Address', 'CmdOrCtrl+L', addr),
+      item('Address 2', 'Alt+D', addr),
+      item('Address 3', 'F6', addr),
+      item('Search', 'CmdOrCtrl+K', addr),
+      item('Search 2', 'CmdOrCtrl+E', addr),
+      // পেজ
+      item('Find', 'CmdOrCtrl+F', A((w) => w.ui.send('find-open'))),
+      item('Find Next', 'CmdOrCtrl+G', findStep(1)),
+      item('Find Next 2', 'F3', findStep(1)),
+      item('Find Prev', 'CmdOrCtrl+Shift+G', findStep(-1)),
+      item('Find Prev 2', 'Shift+F3', findStep(-1)),
+      item('Save Page', 'CmdOrCtrl+S', A((w) => w.savePage())),
+      item('Print', 'CmdOrCtrl+P', AW((wc) => wc.print())),
+      item('View Source', 'CmdOrCtrl+U', A((w) => { const wc = w.active?.view?.webContents; if (wc) w.newTab('view-source:' + wc.getURL(), true, w.activeId); })),
+      item('Screenshot', 'CmdOrCtrl+Shift+S', A((w) => w.screenshot())),
+      item('Zoom In', 'CmdOrCtrl+=', A((w) => w.zoom('in'))),
+      item('Zoom In 2', 'CmdOrCtrl+Plus', A((w) => w.zoom('in'))),
+      item('Zoom In 3', 'CmdOrCtrl+Shift+=', A((w) => w.zoom('in'))),
+      item('Zoom Out', 'CmdOrCtrl+-', A((w) => w.zoom('out'))),
+      item('Zoom Reset', 'CmdOrCtrl+0', A((w) => w.zoom('reset'))),
+      item('Fullscreen', 'F11', A((w) => { w.fullscreen = !w.win.isFullScreen(); w.win.setFullScreen(w.fullscreen); w.ui.send('fullscreen', w.fullscreen); w.relayout(); })),
+      // বুকমার্ক
+      item('Bookmark', 'CmdOrCtrl+D', A((w) => w.ui.send('cmd-bookmark'))),
+      item('Bookmark All', 'CmdOrCtrl+Shift+D', A((w) => {
+        let n = 0;
+        for (const id of w.order) { const t = w.tabs.get(id); if (/^https?:/.test(t.url || '') && !bmList(w).some((b) => b.url === t.url)) { bmList(w).push({ title: t.title || t.url, url: t.url, added: Date.now() }); n++; } }
+        bmSaved(w); broadcast(); w.toast(`${n}টি ট্যাব বুকমার্ক হয়েছে`, null, '★');
+      })),
+      item('Bookmarks Bar', 'CmdOrCtrl+Shift+B', () => { const s = store.get('settings'); s.showBookmarksBar = !s.showBookmarksBar; store.save(); broadcast(); }),
+      item('Bookmark Manager', 'CmdOrCtrl+Shift+O', A((w) => w.ui.send('panel', 'bookmarks'))),
+      // প্যানেল ও টুল
+      item('History', 'CmdOrCtrl+H', A((w) => w.ui.send('panel', 'history'))),
+      item('Downloads', 'CmdOrCtrl+J', A((w) => w.ui.send('panel', 'downloads'))),
+      item('Clear Data', 'CmdOrCtrl+Shift+Delete', A((w) => w.ui.send('panel', 'settings'))),
+      item('Task Manager', 'Shift+Escape', A((w) => w.ui.send('panel', 'tasks'))),
+      item('Menu', 'Alt+F', menu),
+      item('Menu 2', 'Alt+E', menu),
+      item('Menu 3', 'F10', menu),
+      item('Help', 'F1', A((w) => w.newTab('https://github.com/ettihadulummah-design/ittihad-browser#readme'))),
+      item('DevTools', 'F12', devtools),
+      item('DevTools 2', 'CmdOrCtrl+Shift+I', devtools),
+      item('Inspect', 'CmdOrCtrl+Shift+C', AW((wc) => wc.openDevTools({ mode: 'right' }))),
+      item('Console', 'CmdOrCtrl+Shift+J', AW((wc) => wc.openDevTools({ mode: 'bottom' })))
     ]
-  }, { label: 'Edit', submenu: [{ role: 'undo' }, { role: 'redo' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] }];
+  }, {
+    label: 'Edit',
+    submenu: [{ role: 'undo' }, { role: 'redo' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' },
+      { role: 'pasteAndMatchStyle', accelerator: 'CmdOrCtrl+Shift+V' }, { role: 'selectAll' }]
+  }];
   Menu.setApplicationMenu(Menu.buildFromTemplate(tpl));
 }
 
@@ -1669,20 +1955,20 @@ function urlFromArgv(argv) {
 
 app.on('second-instance', (e, argv) => {
   const url = urlFromArgv(argv);
-  const w = [...windows.values()].find((x) => !x.incognito);
+  const w = [...windows.values()].find((x) => !x.private);
   if (w) { if (url) w.newTab(url); if (w.win.isMinimized()) w.win.restore(); w.win.focus(); }
   else new Win({ url });
 });
 
 app.on('open-url', (e, url) => {
   e.preventDefault();
-  const w = [...windows.values()].find((x) => !x.incognito);
+  const w = [...windows.values()].find((x) => !x.private);
   if (w) w.newTab(url); else if (app.isReady()) new Win({ url });
 });
 
 nativeTheme.on('updated', () => {
   if (process.platform === 'darwin') return;
-  for (const w of windows.values()) { try { w.win.setTitleBarOverlay(overlayColors(w.incognito)); } catch (_) {} }
+  for (const w of windows.values()) { try { w.win.setTitleBarOverlay(overlayColors(w.private, w.vault)); } catch (_) {} }
 });
 
 app.whenReady().then(() => {
